@@ -167,7 +167,10 @@ def _extract_vocal_track(track_content: Any) -> list[int] | None:
     anlz_rel = track_content.AnalysisDataPath
     if not anlz_rel:
         return None
-    base = __import__("pathlib").Path.home() / "Library/Pioneer/rekordbox/share"
+    # The analysis files live in the "share" folder next to master.db:
+    # %APPDATA%\Pioneer\rekordbox\share on Windows,
+    # ~/Library/Pioneer/rekordbox/share on macOS.
+    base = get_db().db_directory / "share"
     ex2_path = base / anlz_rel.lstrip("/").replace("ANLZ0000.DAT", "ANLZ0000.2EX")
     if not ex2_path.exists():
         return None

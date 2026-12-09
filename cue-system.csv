@@ -1,12 +1,9 @@
-Label,Hot Cue,Color,Label,Memory Cue
-A,First Beat,Green,1,First Beat
-B,Loop In,Green,2,Loop In
-C,Vocal / Buildup,Yellow,3,Before Buildup
-D,Drop,Red,4,Before Drop
-E,Breakdown,Blue,5,Before Breakdown
-F,Special,Purple,6,Before Special
-G,Outro,Cyan,7,Before Outro
-H,Loop Out,Orange,8,Loop Out
-,,,,
-,,,,
- ,,,,
+Label,Hot Cue,Color,Memory Cue Purpose,Memory Color
+A,First Beat,Green,Mix point (start / outro),Green
+B,Groove Loop,Green,Warning (16 bars before),Orange
+C,Vocal / Buildup,Orange,Drop,Red
+D,Drop,Red,Breakdown,Blue
+E,Breakdown,Blue,Structure (phrase change / fill),Aqua
+F,Drop 2,Red,,
+G,Outro,Green,,
+H,Outro Loop,Green,,

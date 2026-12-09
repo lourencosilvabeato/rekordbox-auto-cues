@@ -172,9 +172,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": True})
 
     def _handle_cue_update(self, track_id: str, pad: str) -> None:
-        """Update an individual cue, recalculating the memory cue."""
-        from djcues.constants import CUE_SYSTEM
-
+        """Update an individual cue, moving the memory cues linked to it."""
         body = self._read_body()
         new_status = body.get("status")
         if new_status not in ("adjusted", "skipped"):
@@ -197,48 +195,49 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if pad not in pads:
             self._send_json({"error": "invalid pad"}, status=400)
             return
-        slot_idx = pads.index(pad)
-        slot = CUE_SYSTEM[slot_idx]
-        memory_key = str(slot_idx + 1)
 
         memory_cues = tdata.get("memory_cues", {})
         cue_entry = cues[pad]
+        # Memory cues that follow this hot cue (its event cue and its warning)
+        linked = [mc for mc in memory_cues.values() if mc.get("anchor") == pad]
 
         if new_status == "adjusted":
             # Store original position if not already stored
             if "original_ms" not in cue_entry:
                 cue_entry["original_ms"] = cue_entry["position_ms"]
 
-            # Update position
-            new_position = body.get("position_ms", cue_entry["position_ms"])
-            new_loop_end = body.get("loop_end_ms", cue_entry.get("loop_end_ms"))
+            old_position = cue_entry["position_ms"]
+            new_position = body.get("position_ms", old_position)
+            old_loop_end = cue_entry.get("loop_end_ms")
+            if "loop_end_ms" in body:
+                new_loop_end = body["loop_end_ms"]
+            elif old_loop_end is not None:
+                # Keep the loop length when the loop start moves
+                new_loop_end = old_loop_end + (new_position - old_position)
+            else:
+                new_loop_end = None
             cue_entry["position_ms"] = new_position
             cue_entry["loop_end_ms"] = new_loop_end
             cue_entry["status"] = "adjusted"
 
-            # Recalculate corresponding memory cue
-            offset_bars = session.get("settings", {}).get(
-                "memory_offset_bars", 16
-            )
-            if memory_key in memory_cues:
-                mc = memory_cues[memory_key]
-                if slot.memory_offset_bars == 0:
-                    mc["position_ms"] = new_position
-                    mc["loop_end_ms"] = new_loop_end
-                else:
-                    bpm = tdata.get("bpm", 128.0)
-                    bar_ms = (60_000 / bpm) * 4
-                    mem_pos = new_position - offset_bars * bar_ms
-                    first_beat = tdata.get("first_beat_ms", 0)
-                    mc["position_ms"] = max(mem_pos, first_beat)
-                    mc["loop_end_ms"] = None
+            # Move the linked memory cues with it
+            bpm = tdata.get("bpm", 128.0)
+            bar_ms = (60_000 / bpm) * 4
+            first_beat = tdata.get("first_beat_ms", 0)
+            for mc in linked:
+                mem_pos = new_position - mc.get("offset_bars", 0) * bar_ms
+                if mem_pos < first_beat:
+                    # A warning would now fall before the track starts
+                    mc["status"] = "skipped"
+                    continue
+                mc["position_ms"] = mem_pos
                 mc["status"] = "auto"
 
         elif new_status == "skipped":
             cue_entry["status"] = "skipped"
-            # Also skip the corresponding memory cue
-            if memory_key in memory_cues:
-                memory_cues[memory_key]["status"] = "skipped"
+            # Also skip the memory cues that follow it
+            for mc in linked:
+                mc["status"] = "skipped"
 
         # Set track status to adjusted
         tdata["status"] = "adjusted"

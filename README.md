@@ -1,4 +1,6 @@
-# djcues
+# djcues (techno cue system)
+
+> Based on [mcroydon/djcues](https://github.com/mcroydon/djcues) by Matt Croydon (BSD-3-Clause, see `LICENSE`). This version adds a techno-oriented cue system: memory cues colored by purpose, a settings file, and Windows support.
 
 Automated hot cue and memory cue placement for rekordbox, based on phrase analysis (PSSI), vocal detection (PVDI), and a standardized cue strategy.
 
@@ -8,7 +10,7 @@ djcues reads your rekordbox database, analyzes each track's phrase structure and
 
 ## Installation
 
-Requires Python 3.10+ and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone <repo-url> && cd dj
@@ -24,22 +26,46 @@ djcues <command>
 
 ## Cue System
 
-djcues uses a standardized 8 hot cue + 8 memory cue system defined in `cue-system.csv`:
+This fork uses a cue system tuned for techno: 8 hot cues, plus memory cues
+placed on the track's structure and colored by purpose. Colors, loop length,
+warning distance and the other rules live in `cue-settings.toml`.
 
-| Pad | Hot Cue         | Color  | Memory Cue       |
-|-----|-----------------|--------|-------------------|
-| A   | First Beat      | Green  | First Beat        |
-| B   | Loop In         | Green  | Loop In           |
-| C   | Vocal / Buildup | Yellow | Before Buildup    |
-| D   | Drop            | Red    | Before Drop       |
-| E   | Breakdown       | Blue   | Before Breakdown  |
-| F   | Special         | Purple | Before Special    |
-| G   | Outro           | Cyan   | Before Outro      |
-| H   | Loop Out        | Orange | Loop Out          |
+### Hot cues
 
-Memory cues 3-7 are placed a configurable number of bars before their corresponding hot cue (default: 16 bars). Memory cues 1, 2, and 8 share the same position as their hot cue. Colors are standardized per slot.
+| Pad | Hot Cue         | Color  | Where it goes |
+|-----|-----------------|--------|---------------|
+| A   | First Beat      | Green  | Beat 1 |
+| B   | Groove Loop     | Green  | 8-bar loop at the first Up (or Verse) section before the Drop. If that lands on A or C, or after the Drop: 16 bars after the first beat |
+| C   | Vocal / Buildup | Orange | First strong vocal before the Drop; without vocals, the last Up before the Drop |
+| D   | Drop            | Red    | First Chorus after 20% of the track |
+| E   | Breakdown       | Blue   | First Down/Bridge after the Drop |
+| F   | Drop 2          | Red    | First Chorus after the Breakdown (or after the Drop, past the end of the first drop). If none is labeled: first energy recovery after the Drop |
+| G   | Outro           | Green  | First Outro phrase |
+| H   | Outro Loop      | Green  | 8-bar loop starting 16 bars before the end (Outro start if the outro is shorter) |
 
-To customize the cue system, edit `cue-system.csv` and update the `CUE_SYSTEM` definition in `src/djcues/constants.py`.
+### Memory cues
+
+| Color  | Purpose    | Where |
+|--------|------------|-------|
+| Green  | Mix point  | Track start, outro start |
+| Orange | Warning    | 16 bars before the Drop, Breakdown, Drop 2 and Outro |
+| Red    | Drop       | Drop, Drop 2 and other drop sections |
+| Blue   | Breakdown  | Breakdown and other low-energy sections |
+| Aqua   | Structure  | Other phrase changes, plus a marker every 32 bars inside long sections |
+
+Consecutive phrases with the same label are treated as one section, so a
+drop that rekordbox splits in two gets no marker in the middle. Memory cues
+closer than 4 bars are merged, keeping the more important one
+(drop/breakdown/mix point > warning > phrase change > fill-in marker).
+`max_memory_cues` caps the count (older CDJs reading USB load only 10).
+
+In the review page, moving or skipping a hot cue also moves or skips the
+memory cues that belong to it (e.g. moving D moves the red Drop cue and its
+orange warning).
+
+Note: the orange **hot cue** color value (pad C) is a best guess and still
+needs confirming against a hot cue colored orange by hand in rekordbox. The
+memory cue colors are confirmed.
 
 ## Usage
 
@@ -101,18 +127,19 @@ djcues compare "Processed" --all
 
 - **Auto-backup**: `djcues apply` automatically backs up `master.db` before writing
 - **Overwrite protection**: Tracks with existing cues require explicit confirmation
-- **Rekordbox must be closed**: The apply command will not write while rekordbox is running
+- **Close rekordbox before `apply`**: write only while rekordbox is closed (the tool does not check this itself)
 - **Read-only by default**: `propose`, `compare`, `viz`, and `review` never modify the database
 - **DB-only writes**: Cues are written to `master.db` only (not ANLZ files). rekordbox handles ANLZ sync on USB export.
 
 ## Configuration
 
+Edit `cue-settings.toml` (notes inside explain each value). Command-line
+options override it for one run:
+
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--offset` | 16 | Memory cue offset in bars before hot cue |
-| `--loop-bars` | 4 | Loop length in bars for Loop In / Loop Out |
-
-These are sane defaults for dance tracks, EDM, house, etc. with 8 bar phrases. If you're mixing hip hop, rock, r&b, or pop, or mixing more aggressively, try 8 bar offsets and 2 bar loops. If you're mixing deeper forms of music with more overlap and longer phrasing, 32 bar offsets and 8 bar loops might be best. Use your ear and go with what feels right.
+| `--offset` | 16 (from settings) | Bars before Drop/Breakdown/Drop 2/Outro for the orange warning |
+| `--loop-bars` | 8 (from settings) | Loop length in bars for B and H |
 
 ## Project Structure
 

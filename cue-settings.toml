@@ -1,0 +1,31 @@
+# djcues cue settings
+# Change a value, save, and run djcues again. Lines starting with # are notes.
+
+[general]
+loop_bars = 8          # length of the B (Groove Loop) and H (Outro Loop) loops
+warning_bars = 16      # how far before a drop / breakdown / outro the orange warning goes
+fill_every_bars = 32   # extra marker every N bars inside long sections (0 = off)
+merge_within_bars = 4  # memory cues closer than this are merged into one
+max_memory_cues = 0    # 0 = no limit. Use 10 if you play from USB on older CDJs
+
+# Memory cue colors, by purpose.
+# Allowed: red, orange, yellow, green, aqua, blue, purple
+[memory_colors]
+mix_point = "green"    # track start and outro start (mix in / mix out)
+warning   = "orange"   # "16 bars before" a drop, breakdown, second drop or outro
+drop      = "red"      # drops
+breakdown = "blue"     # breakdowns and other low-energy sections
+structure = "aqua"     # other phrase changes and fill-in markers
+
+# Hot cue colors, by pad.
+# Allowed: red, orange, yellow, green, aqua, blue, purple
+# Note: "orange" for hot cues is not confirmed yet in rekordbox.
+[hot_cue_colors]
+A = "green"   # First Beat
+B = "green"   # Groove Loop
+C = "orange"  # Vocal / Buildup
+D = "red"     # Drop
+E = "blue"    # Breakdown
+F = "red"     # Drop 2
+G = "green"   # Outro
+H = "green"   # Outro Loop

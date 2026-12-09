@@ -2,8 +2,56 @@
 
 from __future__ import annotations
 
-from djcues.constants import CUE_SYSTEM, CUE_SYSTEM_BY_PAD
-from djcues.models import BeatGrid, CuePoint, CueProposal, Phrase, Track
+from djcues.constants import build_cue_system
+from djcues.models import BeatGrid, CuePoint, CueProposal, Phrase, Section, Track
+from djcues.settings import Settings, get_settings
+
+# Phrase labels that mean "groove / build" (High mood: Up; Mid/Low mood: Verse).
+GROOVE_LABELS = ("Up", "Verse1", "Verse2", "Verse3", "Verse4", "Verse5", "Verse6")
+# Phrase labels that mean "low energy".
+LOW_LABELS = ("Down", "Bridge")
+# H (Outro Loop) sits this many bars before the end of the track.
+OUTRO_LOOP_FROM_END_BARS = 16
+
+# Memory cue priorities: when two cues fall within merge_within_bars of each
+# other, the higher one is kept.
+PRIO_HOT_EVENT = 100  # on a hot cue: start, drop, breakdown, drop 2, outro
+PRIO_SECTION_EVENT = 90  # other drop / breakdown / outro sections
+PRIO_WARNING = 80  # N bars before drop, breakdown, drop 2, outro
+PRIO_STRUCTURE = 50  # other phrase changes
+PRIO_FILL = 30  # fill-in markers inside long sections
+
+
+def build_sections(phrases: list[Phrase], bg: BeatGrid) -> list[Section]:
+    """Join consecutive phrases that share a label into sections."""
+    sections: list[Section] = []
+    for p in phrases:
+        if sections and sections[-1].label == p.label:
+            last = sections[-1]
+            last.beat_end = p.beat_end
+            last.end_ms = p.position_ms + p.duration_ms
+        else:
+            sections.append(Section(
+                label=p.label, beat_start=p.beat_start, beat_end=p.beat_end,
+                position_ms=p.position_ms, end_ms=p.position_ms + p.duration_ms,
+            ))
+    return sections
+
+
+def _bar_beat(beat: int) -> int:
+    """First beat of the bar containing *beat* (bars start at beat 1, 5, 9...)."""
+    return ((beat - 1) // 4) * 4 + 1
+
+
+def _section_role(label: str) -> tuple[str, int, str]:
+    """Memory cue (role, priority, comment) for the start of a section."""
+    if label == "Chorus":
+        return "drop", PRIO_SECTION_EVENT, "Drop"
+    if label in LOW_LABELS:
+        return "breakdown", PRIO_SECTION_EVENT, "Breakdown"
+    if label in ("Intro", "Outro"):
+        return "mix_point", PRIO_SECTION_EVENT, label
+    return "structure", PRIO_STRUCTURE, label
 
 
 def _spectral_similarity(wf_points: list, i0: int, i_mid: int, i1: int) -> float:
@@ -105,11 +153,18 @@ class CueStrategy:
 
     def __init__(
         self,
-        memory_offset_bars: int = 16,
-        loop_length_bars: int = 4,
+        memory_offset_bars: int | None = None,
+        loop_length_bars: int | None = None,
+        settings: Settings | None = None,
     ) -> None:
-        self.memory_offset_bars = memory_offset_bars
-        self.loop_length_bars = loop_length_bars
+        self.settings = settings or get_settings()
+        self.memory_offset_bars = (
+            memory_offset_bars if memory_offset_bars is not None else self.settings.warning_bars
+        )
+        self.loop_length_bars = (
+            loop_length_bars if loop_length_bars is not None else self.settings.loop_bars
+        )
+        self.cue_system = build_cue_system(self.settings)
 
     def propose(self, track: Track) -> CueProposal:
         """Generate a cue proposal for a track based on its phrase structure."""
@@ -120,6 +175,8 @@ class CueStrategy:
         confidence: dict[str, float] = {}
         notes: list[str] = []
 
+        sections = build_sections(phrases, bg)
+
         # Build positions dict keyed by pad letter
         positions: dict[str, float] = {}
 
@@ -127,13 +184,6 @@ class CueStrategy:
         positions["A"] = bg.beat_to_ms(1)
         confidence["A"] = 1.0
         notes.append("A (First Beat): beat 1")
-
-        # --- B: Loop In (same as First Beat) ---
-        # Data shows 88% of the time users loop at the First Beat.
-        # Spectral similarity is noted for reference but doesn't override.
-        positions["B"] = positions["A"]
-        confidence["B"] = 0.6
-        notes.append("B (Loop In): same position as First Beat")
 
         # --- D: Drop (first Chorus or Up after ~25% of track) ---
         # The Drop is the first major energy peak after the intro section.
@@ -250,6 +300,55 @@ class CueStrategy:
                     confidence["C"] = 0.0
                     notes.append("C (Vocal/Buildup): no suitable phrase found")
 
+        # --- B: Groove Loop (start of the first groove section before the Drop) ---
+        # Placed where the groove is established rather than on the bare first
+        # beat. If that would land on (or within merge_within_bars of) A or C,
+        # or at/after the Drop, fall back to 16 bars after the first beat.
+        near_ms = bg.bars_to_ms(max(1, self.settings.merge_within_bars))
+        b_limit_ms = positions.get("D", track.duration_ms)
+
+        def _b_clear(pos: float) -> bool:
+            if pos >= b_limit_ms or pos >= track.duration_ms:
+                return False
+            if abs(pos - positions["A"]) < near_ms:
+                return False
+            if "C" in positions and abs(pos - positions["C"]) < near_ms:
+                return False
+            return True
+
+        first_groove = next(
+            (sec for sec in sections
+             if sec.label in GROOVE_LABELS and sec.position_ms < b_limit_ms),
+            None,
+        )
+        if first_groove and _b_clear(first_groove.position_ms):
+            positions["B"] = first_groove.position_ms
+            confidence["B"] = 0.7
+            notes.append(f"B (Groove Loop): first {first_groove.label} at beat {first_groove.beat_start}")
+        else:
+            reason = "no groove section before the Drop" if first_groove is None else (
+                f"first {first_groove.label} (beat {first_groove.beat_start}) collides with A/C or the Drop"
+            )
+            fallback_ms = None
+            for bars in (16, 8, 24):
+                cand = bg.beat_to_ms(1 + bars * 4)
+                if _b_clear(cand):
+                    fallback_ms = cand
+                    break
+            if fallback_ms is None:
+                cand = bg.beat_to_ms(1 + 16 * 4)
+                if cand < track.duration_ms:
+                    fallback_ms = cand
+            if fallback_ms is not None:
+                positions["B"] = fallback_ms
+                confidence["B"] = 0.4
+                notes.append(
+                    f"B (Groove Loop): {reason}; using beat {bg.ms_to_beat(fallback_ms)}"
+                )
+            else:
+                confidence["B"] = 0.0
+                notes.append("B (Groove Loop): track too short — skipped")
+
         # --- E: Breakdown (first Down/Bridge after Drop) ---
         if "D" in positions:
             drop_ms = positions["D"]
@@ -272,15 +371,33 @@ class CueStrategy:
                 confidence["E"] = 0.0
                 notes.append("E (Breakdown): no Down/Bridge found")
 
-        # --- F: Special / Second Drop (energy recovery after post-Drop dip) ---
-        # Find the first phrase where energy returns to peak levels after
-        # a dip following the Drop. This is the "second drop" in the track.
+        # --- F: Drop 2 (combined: phrase labels first, energy as backup) ---
+        # 1) The first drop section (Chorus) after the Breakdown, or after the
+        #    Drop if there is no Breakdown. Sections join repeated Chorus
+        #    phrases, so this never lands in the second half of the first drop.
+        # 2) If no drop is labeled there, the first energy recovery after the
+        #    Drop (per-phrase average waveform height dips below 75% of the
+        #    peak, then comes back above 85%).
         f_placed = False
-        if "D" in positions and track.waveform and phrases:
+        f_anchor_pad = "E" if "E" in positions else ("D" if "D" in positions else None)
+        if f_anchor_pad is not None:
+            f_anchor_ms = positions[f_anchor_pad]
+            later_drop = next(
+                (sec for sec in sections if sec.label == "Chorus" and sec.position_ms > f_anchor_ms),
+                None,
+            )
+            if later_drop is not None:
+                positions["F"] = later_drop.position_ms
+                confidence["F"] = 0.85 if f_anchor_pad == "E" else 0.7
+                anchor_name = "Breakdown" if f_anchor_pad == "E" else "Drop"
+                notes.append(
+                    f"F (Drop 2): first Chorus after the {anchor_name}, beat {later_drop.beat_start}"
+                )
+                f_placed = True
+
+        if not f_placed and "D" in positions and track.waveform and phrases and track.duration_ms > 0:
             drop_ms = positions["D"]
             n_wf = len(track.waveform)
-
-            # Compute per-phrase energy
             phrase_energy: list[tuple[Phrase, float]] = []
             for p in phrases:
                 i0 = int(n_wf * p.position_ms / track.duration_ms)
@@ -295,57 +412,28 @@ class CueStrategy:
             if peak_energy > 0:
                 dip_threshold = peak_energy * 0.75
                 recovery_threshold = peak_energy * 0.85
-
-                # Find ALL dip→recovery cycles after the Drop.
-                # The second drop is the LAST recovery before the Outro.
-                recoveries: list[Phrase] = []
                 dip_found = False
                 for p, energy in phrase_energy:
                     if p.position_ms <= drop_ms:
                         continue
+                    if p.label == "Outro":
+                        break
                     if energy < dip_threshold:
                         dip_found = True
                     elif dip_found and energy >= recovery_threshold:
-                        recoveries.append(p)
-                        dip_found = False  # reset to find next cycle
-
-                if recoveries:
-                    # Prefer the second recovery (the "second drop")
-                    # but use the first if there's only one
-                    pick = recoveries[1] if len(recoveries) >= 2 else recoveries[0]
-                    positions["F"] = pick.position_ms
-                    confidence["F"] = 0.75
-                    notes.append(
-                        f"F (Special): energy recovery #{min(2, len(recoveries))}"
-                        f"/{len(recoveries)} at {pick.label} beat {pick.beat_start}"
-                    )
-                    f_placed = True
+                        positions["F"] = p.position_ms
+                        confidence["F"] = 0.5
+                        notes.append(
+                            f"F (Drop 2): no Chorus labeled after the "
+                            f"{'Breakdown' if 'E' in positions else 'Drop'}; "
+                            f"energy recovery at {p.label} beat {p.beat_start}"
+                        )
+                        f_placed = True
+                        break
 
         if not f_placed:
-            # Fallback: first Chorus after Breakdown or Drop
-            if "E" in positions:
-                breakdown_ms = positions["E"]
-                choruses_after = [p for p in phrases if p.label == "Chorus" and p.position_ms > breakdown_ms]
-                if choruses_after:
-                    positions["F"] = choruses_after[0].position_ms
-                    confidence["F"] = 0.5
-                    notes.append(f"F (Special): fallback Chorus at beat {choruses_after[0].beat_start}")
-                else:
-                    confidence["F"] = 0.0
-                    notes.append("F (Special): no Chorus found after Breakdown")
-            elif "D" in positions:
-                drop_ms = positions["D"]
-                later_choruses = [p for p in phrases if p.label == "Chorus" and p.position_ms > drop_ms]
-                if later_choruses:
-                    positions["F"] = later_choruses[0].position_ms
-                    confidence["F"] = 0.5
-                    notes.append(f"F (Special): fallback Chorus at beat {later_choruses[0].beat_start}")
-                else:
-                    confidence["F"] = 0.0
-                    notes.append("F (Special): no later Chorus found")
-            else:
-                confidence["F"] = 0.0
-                notes.append("F (Special): no Drop or Breakdown to anchor from")
+            confidence["F"] = 0.0
+            notes.append("F (Drop 2): no second drop found — skipped")
 
         # --- G: Outro ---
         outros = [p for p in phrases if p.label == "Outro"]
@@ -361,28 +449,42 @@ class CueStrategy:
             confidence["G"] = 0.0
             notes.append("G (Outro): no phrases at all")
 
-        # --- H: Loop Out (same as Outro) ---
-        # Spectral similarity analysis showed that overriding phrase-based
-        # positions hurts accuracy. Keeping at Outro start as the safest default.
+        # --- H: Outro Loop (last 16 bars of the track) ---
+        # The end of the outro is usually stripped back to kick and percussion,
+        # the cleanest part to loop while bringing in the next track.
+        # Falls back to the Outro start when the outro is shorter than that.
         if "G" in positions:
-            positions["H"] = positions["G"]
-            confidence["H"] = 0.4
-            notes.append("H (Loop Out): same position as Outro")
+            g_beat = bg.ms_to_beat(positions["G"])
+            end_beat = phrases[-1].beat_end if phrases else None
+            h_beat = None
+            if end_beat is not None:
+                h_beat = _bar_beat(end_beat - OUTRO_LOOP_FROM_END_BARS * 4)
+            if h_beat is not None and h_beat > g_beat:
+                positions["H"] = bg.beat_to_ms(h_beat)
+                confidence["H"] = 0.6
+                notes.append(
+                    f"H (Outro Loop): {OUTRO_LOOP_FROM_END_BARS} bars before the end, beat {h_beat}"
+                )
+            else:
+                positions["H"] = positions["G"]
+                confidence["H"] = 0.5
+                notes.append(
+                    f"H (Outro Loop): outro shorter than {OUTRO_LOOP_FROM_END_BARS} bars; "
+                    f"using Outro start"
+                )
         else:
             confidence["H"] = 0.0
-            notes.append("H (Loop Out): no Outro to anchor from")
+            notes.append("H (Outro Loop): no Outro to anchor from")
 
-        # --- Build CuePoint objects ---
-        for slot in CUE_SYSTEM:
+        # --- Hot cues ---
+        for slot in self.cue_system:
             pad = slot.pad
             if pad not in positions:
                 continue
-
             pos_ms = positions[pad]
             loop_end = None
             if slot.is_loop:
                 loop_end = pos_ms + bg.bars_to_ms(self.loop_length_bars)
-
             hot_cues.append(CuePoint(
                 kind=slot.kind,
                 position_ms=pos_ms,
@@ -392,32 +494,7 @@ class CueStrategy:
                 comment=slot.hot_cue_label,
             ))
 
-            # Memory cue
-            if slot.memory_offset_bars == 0:
-                mem_pos = pos_ms
-            else:
-                mem_pos = pos_ms - bg.bars_to_ms(self.memory_offset_bars)
-                first_beat_ms = bg.beat_to_ms(1)
-                if mem_pos < first_beat_ms:
-                    mem_pos = first_beat_ms
-                else:
-                    # Snap to nearest downbeat (bar start)
-                    mem_beat = bg.ms_to_beat(mem_pos)
-                    bar_beat = ((mem_beat - 1) // 4) * 4 + 1
-                    mem_pos = bg.beat_to_ms(bar_beat)
-
-            mem_loop_end = None
-            if slot.is_loop:
-                mem_loop_end = mem_pos + bg.bars_to_ms(self.loop_length_bars)
-
-            memory_cues.append(CuePoint(
-                kind=0,
-                position_ms=mem_pos,
-                loop_end_ms=mem_loop_end,
-                color_table_index=slot.memory_cue_color_table_index,
-                color=slot.memory_cue_color,
-                comment=slot.memory_cue_label,
-            ))
+        memory_cues = self._memory_cues(track, positions, sections)
 
         return CueProposal(
             track=track,
@@ -426,3 +503,91 @@ class CueStrategy:
             confidence=confidence,
             notes=notes,
         )
+
+    def _memory_cues(
+        self, track: Track, positions: dict[str, float], sections: list[Section]
+    ) -> list[CuePoint]:
+        """Generate memory cues: mix points, events, warnings, phrase changes, fills.
+
+        Every candidate gets a role (which decides its color) and a priority.
+        Candidates within merge_within_bars of a higher-priority cue are dropped,
+        then the list is capped to max_memory_cues (lowest priority dropped first).
+        """
+        bg = track.beat_grid
+        st = self.settings
+        first_beat_ms = bg.beat_to_ms(1)
+        # (position_ms, priority, role, comment, anchor_pad, offset_bars)
+        cands: list[tuple[float, int, str, str, str | None, int]] = []
+
+        # Mix points and events on hot cues (they follow the hot cue in review)
+        hot_events = (
+            ("A", "mix_point", "Start"),
+            ("D", "drop", "Drop"),
+            ("E", "breakdown", "Breakdown"),
+            ("F", "drop", "Drop 2"),
+            ("G", "mix_point", "Outro"),
+        )
+        for pad, role, comment in hot_events:
+            if pad in positions:
+                cands.append((positions[pad], PRIO_HOT_EVENT, role, comment, pad, 0))
+
+        # Warnings N bars before drop, breakdown, drop 2 and outro.
+        # A warning that would fall before the first beat is left out.
+        warn = self.memory_offset_bars
+        for pad, comment in (("D", "Drop"), ("E", "Breakdown"), ("F", "Drop 2"), ("G", "Outro")):
+            if pad not in positions:
+                continue
+            target_beat = bg.ms_to_beat(positions[pad])
+            warn_beat = _bar_beat(target_beat - warn * 4) if target_beat - warn * 4 >= 1 else None
+            if warn_beat is None:
+                continue
+            warn_ms = bg.beat_to_ms(warn_beat)
+            if warn_ms < first_beat_ms:
+                continue
+            cands.append((warn_ms, PRIO_WARNING, "warning", f"{comment} in {warn}", pad, warn))
+
+        # Section starts (phrase changes, with repeated labels joined)
+        for sec in sections:
+            role, prio, comment = _section_role(sec.label)
+            cands.append((sec.position_ms, prio, role, comment, None, 0))
+
+            # Fill-in markers inside long sections
+            fill = st.fill_every_bars
+            if fill > 0:
+                k = fill
+                while k < sec.bars:
+                    beat = sec.beat_start + k * 4
+                    cands.append((bg.beat_to_ms(beat), PRIO_FILL, "structure",
+                                  f"{sec.label} +{k}", None, 0))
+                    k += fill
+
+        # Merge: keep the highest priority (anchored first on ties)
+        merge_ms = bg.bars_to_ms(st.merge_within_bars) if st.merge_within_bars > 0 else 1.0
+        cands.sort(key=lambda c: (-c[1], c[4] is None, c[0]))
+        kept: list[tuple[float, int, str, str, str | None, int]] = []
+        for c in cands:
+            if c[0] < first_beat_ms - 1 or c[0] >= track.duration_ms > 0:
+                continue
+            if any(abs(c[0] - k[0]) < merge_ms for k in kept):
+                continue
+            kept.append(c)
+
+        # Cap (kept is already in priority order)
+        if st.max_memory_cues > 0:
+            kept = kept[: st.max_memory_cues]
+
+        kept.sort(key=lambda c: c[0])
+        return [
+            CuePoint(
+                kind=0,
+                position_ms=pos,
+                loop_end_ms=None,
+                color_table_index=None,
+                color=st.memory_color_code(role),
+                comment=comment,
+                role=role,
+                anchor=anchor,
+                offset_bars=offset,
+            )
+            for pos, _prio, role, comment, anchor, offset in kept
+        ]

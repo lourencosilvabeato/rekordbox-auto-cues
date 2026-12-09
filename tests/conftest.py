@@ -1,11 +1,20 @@
+import os
 import pathlib
+
+# Tests always use the built-in default settings, never a cue-settings.toml.
+os.environ["DJCUES_SETTINGS"] = "defaults"
+
 import pytest
 
 from djcues.models import BeatGrid, Phrase
 
-REKORDBOX_DB_EXISTS = pathlib.Path.home().joinpath(
-    "Library/Pioneer/rekordbox/master.db"
-).exists()
+REKORDBOX_DB_EXISTS = any(
+    p.exists()
+    for p in (
+        pathlib.Path.home() / "Library/Pioneer/rekordbox/master.db",
+        pathlib.Path(os.environ.get("APPDATA", "")) / "Pioneer/rekordbox/master.db",
+    )
+)
 
 requires_rekordbox = pytest.mark.skipif(
     not REKORDBOX_DB_EXISTS, reason="Rekordbox database not found"

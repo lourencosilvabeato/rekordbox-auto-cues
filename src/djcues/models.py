@@ -40,6 +40,12 @@ class CuePoint:
     color_table_index: int | None
     color: int
     comment: str
+    # Memory cues only: purpose (mix_point, warning, drop, breakdown, structure),
+    # the hot cue pad they follow when it is moved in review, and how many bars
+    # before that pad they sit.
+    role: str = ""
+    anchor: str | None = None
+    offset_bars: int = 0
 
     @property
     def is_loop(self) -> bool:
@@ -60,6 +66,25 @@ class Phrase:
     @property
     def beat_length(self) -> int:
         return self.beat_end - self.beat_start
+
+
+@dataclass
+class Section:
+    """Consecutive phrases with the same label, joined into one section.
+
+    Rekordbox often splits a long drop into several "Chorus" phrases in a row;
+    a section treats them as one.
+    """
+
+    label: str
+    beat_start: int
+    beat_end: int
+    position_ms: float
+    end_ms: float
+
+    @property
+    def bars(self) -> int:
+        return (self.beat_end - self.beat_start) // 4
 
 
 @dataclass

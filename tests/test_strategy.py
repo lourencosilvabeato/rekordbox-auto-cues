@@ -48,11 +48,11 @@ def world_gone_wild(beat_grid: BeatGrid, high_mood_phrases: list[Phrase]) -> Tra
     )
 
 
-def test_propose_returns_8_hot_cues_and_8_memory_cues(world_gone_wild: Track):
+def test_propose_returns_8_hot_cues_and_more_memory_cues(world_gone_wild: Track):
     strategy = CueStrategy()
     proposal = strategy.propose(world_gone_wild)
     assert len(proposal.hot_cues) == 8
-    assert len(proposal.memory_cues) == 8
+    assert len(proposal.memory_cues) > 8
 
 
 def test_first_beat_at_beat_1(world_gone_wild: Track):
@@ -112,40 +112,38 @@ def test_outro_at_outro_phrase(world_gone_wild: Track):
 
 
 def test_loop_in_is_loop(world_gone_wild: Track):
+    """B is an 8-bar loop at the first Up section (beat 33), not on beat 1."""
     strategy = CueStrategy()
     proposal = strategy.propose(world_gone_wild)
     hot_b = next(c for c in proposal.hot_cues if c.kind == 2)
+    bg = world_gone_wild.beat_grid
     assert hot_b.is_loop
-    assert hot_b.loop_end_ms is not None
-    # Default 4 bars = 16 beats at 128 BPM = 7500ms
-    expected_loop_end = hot_b.position_ms + world_gone_wild.beat_grid.bars_to_ms(4)
-    assert hot_b.loop_end_ms == expected_loop_end
+    assert hot_b.position_ms == bg.beat_to_ms(33)
+    assert hot_b.loop_end_ms == hot_b.position_ms + bg.bars_to_ms(8)
 
 
 def test_memory_cue_offset_16_bars(world_gone_wild: Track):
-    """Memory cues 3-7 should be 16 bars before their hot cue."""
+    """The orange warning sits 16 bars before the Drop."""
     strategy = CueStrategy()
     proposal = strategy.propose(world_gone_wild)
     bg = world_gone_wild.beat_grid
-    offset_ms = bg.bars_to_ms(16)
-
-    hot_d = next(c for c in proposal.hot_cues if c.kind == 5)  # Drop
-    mem_4 = next(c for c in proposal.memory_cues if c.comment == "Drop")
-    assert mem_4.position_ms == hot_d.position_ms - offset_ms
+    hot_d = next(c for c in proposal.hot_cues if c.kind == 5)
+    warn = next(c for c in proposal.memory_cues if c.comment == "Drop in 16")
+    assert warn.position_ms == hot_d.position_ms - bg.bars_to_ms(16)
+    assert warn.role == "warning"
+    assert warn.anchor == "D"
+    assert warn.offset_bars == 16
 
 
 def test_memory_cue_same_position_slots(world_gone_wild: Track):
-    """Memory cues 1, 2, 8 should be at the same position as their hot cue."""
+    """Start sits on A, Drop on D and Outro on G."""
     strategy = CueStrategy()
     proposal = strategy.propose(world_gone_wild)
-
-    hot_a = next(c for c in proposal.hot_cues if c.kind == 1)
-    mem_1 = next(c for c in proposal.memory_cues if c.comment == "First Beat")
-    assert mem_1.position_ms == hot_a.position_ms
-
-    hot_h = next(c for c in proposal.hot_cues if c.kind == 9)
-    mem_8 = next(c for c in proposal.memory_cues if c.comment == "Loop Out")
-    assert mem_8.position_ms == hot_h.position_ms
+    hot = {c.kind: c for c in proposal.hot_cues}
+    mem = {c.comment: c for c in proposal.memory_cues}
+    assert mem["Start"].position_ms == hot[1].position_ms
+    assert mem["Drop"].position_ms == hot[5].position_ms
+    assert mem["Outro"].position_ms == hot[8].position_ms
 
 
 def test_memory_cue_clamp_to_beat_1(beat_grid: BeatGrid):
@@ -170,8 +168,9 @@ def test_memory_cue_clamp_to_beat_1(beat_grid: BeatGrid):
     )
     strategy = CueStrategy()
     proposal = strategy.propose(track)
-    mem_drop = next(c for c in proposal.memory_cues if c.comment == "Drop")
-    assert mem_drop.position_ms >= bg.beat_to_ms(1)
+    # The warning would fall before beat 1, so it is left out
+    assert not any(c.comment == "Drop in 16" for c in proposal.memory_cues)
+    assert all(c.position_ms >= bg.beat_to_ms(1) for c in proposal.memory_cues)
 
 
 def test_configurable_offset():
@@ -200,13 +199,13 @@ def test_configurable_offset():
     strategy_8 = CueStrategy(memory_offset_bars=8)
     proposal_8 = strategy_8.propose(track)
     hot_d = next(c for c in proposal_8.hot_cues if c.kind == 5)
-    mem_4 = next(c for c in proposal_8.memory_cues if c.comment == "Drop")
+    mem_4 = next(c for c in proposal_8.memory_cues if c.comment == "Drop in 8")
     assert mem_4.position_ms == hot_d.position_ms - bg.bars_to_ms(8)
 
     strategy_16 = CueStrategy(memory_offset_bars=16)
     proposal_16 = strategy_16.propose(track)
     hot_d16 = next(c for c in proposal_16.hot_cues if c.kind == 5)
-    mem_416 = next(c for c in proposal_16.memory_cues if c.comment == "Drop")
+    mem_416 = next(c for c in proposal_16.memory_cues if c.comment == "Drop in 16")
     assert mem_416.position_ms == hot_d16.position_ms - bg.bars_to_ms(16)
 
 

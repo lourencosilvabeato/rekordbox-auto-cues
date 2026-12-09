@@ -40,13 +40,21 @@ def create_session(
                 "status": "pending",
             }
 
-        # Memory cues keyed by 1-indexed string
+        # Memory cues keyed by 1-indexed string. Each entry carries its own
+        # color, label and purpose, plus the hot cue it follows (anchor) and
+        # how many bars before it sits, so nothing depends on its number.
         memory_cues_dict: dict[str, dict] = {}
         for i, mc in enumerate(proposal.memory_cues):
             memory_cues_dict[str(i + 1)] = {
                 "position_ms": mc.position_ms,
                 "loop_end_ms": mc.loop_end_ms,
                 "status": "pending",
+                "color": mc.color,
+                "color_table_index": mc.color_table_index,
+                "comment": mc.comment,
+                "role": mc.role,
+                "anchor": mc.anchor,
+                "offset_bars": mc.offset_bars,
             }
 
         tracks_dict[str(track.id)] = {

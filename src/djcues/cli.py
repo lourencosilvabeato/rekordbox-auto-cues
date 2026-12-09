@@ -58,15 +58,7 @@ def _print_proposal(proposal, track):
     # Memory cues (sorted by position)
     click.echo(f"\n  Memory Cues ({len(proposal.memory_cues)}):")
     for i, mc in enumerate(sorted(proposal.memory_cues, key=lambda c: c.position_ms)):
-        slot_info = ""
-        # Find which slot this memory cue belongs to by matching comment
-        for pad, slot in CUE_SYSTEM_BY_PAD.items():
-            if slot.memory_cue_label == mc.comment:
-                if slot.memory_offset_bars > 0:
-                    slot_info = f"  ({slot.memory_offset_bars} bars before {slot.hot_cue_label})"
-                else:
-                    slot_info = f"  (same as {slot.hot_cue_label})"
-                break
+        slot_info = f"  ({mc.role})" if mc.role else ""
         loop_info = ""
         if mc.is_loop and mc.loop_end_ms is not None:
             loop_info = f"  loop→{_format_time(mc.loop_end_ms)}"
@@ -157,8 +149,8 @@ def cli():
 @click.argument("playlist_name")
 @click.argument("track_name", required=False)
 @click.option("--all", "all_tracks", is_flag=True, help="Process all tracks in the playlist.")
-@click.option("--offset", default=16, show_default=True, help="Memory cue offset in bars.")
-@click.option("--loop-bars", default=4, show_default=True, help="Loop length in bars.")
+@click.option("--offset", default=None, type=int, help="Bars before drop/breakdown/outro for the warning memory cue (default: cue-settings.toml).")
+@click.option("--loop-bars", default=None, type=int, help="Loop length in bars (default: cue-settings.toml).")
 def propose(playlist_name, track_name, all_tracks, offset, loop_bars):
     """Propose cue placements for tracks in a playlist."""
     playlist = find_playlist(playlist_name)
@@ -194,8 +186,8 @@ def propose(playlist_name, track_name, all_tracks, offset, loop_bars):
 @click.argument("playlist_name")
 @click.argument("track_name", required=False)
 @click.option("--all", "all_tracks", is_flag=True, help="Compare all tracks in the playlist.")
-@click.option("--offset", default=16, show_default=True, help="Memory cue offset in bars.")
-@click.option("--loop-bars", default=4, show_default=True, help="Loop length in bars.")
+@click.option("--offset", default=None, type=int, help="Bars before drop/breakdown/outro for the warning memory cue (default: cue-settings.toml).")
+@click.option("--loop-bars", default=None, type=int, help="Loop length in bars (default: cue-settings.toml).")
 def compare(playlist_name, track_name, all_tracks, offset, loop_bars):
     """Compare existing cues with proposed placements."""
     playlist = find_playlist(playlist_name)
@@ -242,8 +234,8 @@ def compare(playlist_name, track_name, all_tracks, offset, loop_bars):
 @click.argument("track_name", required=False)
 @click.option("--all", "all_tracks", is_flag=True, help="Visualize all tracks in playlist")
 @click.option("--compare", "compare_mode", is_flag=True, help="Show existing vs proposed")
-@click.option("--offset", default=16, help="Memory cue offset in bars (default: 16)")
-@click.option("--loop-bars", default=4, help="Loop length in bars (default: 4)")
+@click.option("--offset", default=None, type=int, help="Bars before drop/breakdown/outro for the warning memory cue (default: cue-settings.toml).")
+@click.option("--loop-bars", default=None, type=int, help="Loop length in bars (default: cue-settings.toml).")
 @click.option("--output", "-o", default=None, help="Output file path (default: auto-generated)")
 def viz(playlist, track_name, all_tracks, compare_mode, offset, loop_bars, output):
     """Generate an HTML timeline visualization."""
@@ -305,8 +297,8 @@ def viz(playlist, track_name, all_tracks, compare_mode, offset, loop_bars, outpu
 @click.argument("playlist")
 @click.argument("track_name", required=False)
 @click.option("--all", "all_tracks", is_flag=True, help="Review all tracks in playlist")
-@click.option("--offset", default=16, help="Memory cue offset in bars (default: 16)")
-@click.option("--loop-bars", default=4, help="Loop length in bars (default: 4)")
+@click.option("--offset", default=None, type=int, help="Bars before drop/breakdown/outro for the warning memory cue (default: cue-settings.toml).")
+@click.option("--loop-bars", default=None, type=int, help="Loop length in bars (default: cue-settings.toml).")
 @click.option("--output", "-o", default=None, help="Output directory (default: current dir)")
 def review(playlist, track_name, all_tracks, offset, loop_bars, output):
     """Launch interactive review session in browser."""
@@ -355,8 +347,8 @@ def review(playlist, track_name, all_tracks, offset, loop_bars, output):
         playlist_name=playlist,
         playlist_id=pl.ID,
         tracks_and_proposals=pairs,
-        memory_offset_bars=offset,
-        loop_length_bars=loop_bars,
+        memory_offset_bars=strategy.memory_offset_bars,
+        loop_length_bars=strategy.loop_length_bars,
     )
 
     # Determine output directory and safe name

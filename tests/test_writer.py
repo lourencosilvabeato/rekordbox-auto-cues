@@ -53,22 +53,23 @@ def _make_hot_cues(statuses: dict[str, str] | None = None) -> dict:
 
 
 def _make_memory_cues(statuses: dict[str, str] | None = None) -> dict:
-    """Build a memory cues dict keyed by slot number string '1'-'8'."""
+    """Build a memory cues dict keyed by number '1'-'8', each with its own color/label."""
     if statuses is None:
         statuses = {}
     cues: dict[str, dict] = {}
     for i in range(8):
         slot_num = str(i + 1)
-        slot = CUE_SYSTEM[i]
-        entry: dict = {
+        cues[slot_num] = {
             "status": statuses.get(slot_num, "accepted"),
             "position_ms": 500.0 * (i + 1),
+            "loop_end_ms": None,
+            "color": 4 if i == 0 else 5,
+            "color_table_index": None,
+            "comment": "Start" if i == 0 else f"Up {i}",
+            "role": "mix_point" if i == 0 else "structure",
+            "anchor": "A" if i == 0 else None,
+            "offset_bars": 0,
         }
-        if slot.is_loop:
-            entry["loop_end_ms"] = entry["position_ms"] + 7500.0
-        else:
-            entry["loop_end_ms"] = None
-        cues[slot_num] = entry
     return cues
 
 
@@ -128,7 +129,7 @@ def test_build_cue_rows_creates_hot_and_memory():
 
     # Check memory cue for slot 1 (pad A)
     mem_1 = mem_rows[0]  # first in iteration order
-    assert mem_1["Comment"] == "First Beat"
+    assert mem_1["Comment"] == "Start"
     assert mem_1["Color"] == 4
     assert mem_1["InMsec"] == 500
 

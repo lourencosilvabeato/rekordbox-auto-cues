@@ -74,19 +74,21 @@ def build_cue_rows(
         })
 
     # --- Memory cues ---
+    # Color and label come from the entry itself (never from its number), so a
+    # missing hot cue can no longer shift colors/labels onto the wrong cue.
     for slot_num_str, entry in memory_cues.items():
         if entry.get("status") == "skipped":
             continue
+        if "color" not in entry or "comment" not in entry:
+            raise ValueError(
+                f"Memory cue {slot_num_str} has no color/label. This session file was "
+                f"made by an older djcues version: run 'djcues review' again."
+            )
 
-        slot_idx = int(slot_num_str) - 1
-        slot = CUE_SYSTEM[slot_idx]
-
-        is_loop = slot.is_loop
         in_msec = int(entry["position_ms"])
-        if is_loop and entry.get("loop_end_ms") is not None:
-            out_msec = int(entry["loop_end_ms"])
-        else:
-            out_msec = -1
+        loop_end = entry.get("loop_end_ms")
+        is_loop = loop_end is not None
+        out_msec = int(loop_end) if is_loop else -1
 
         mem_rows.append({
             "Kind": 0,
@@ -98,10 +100,10 @@ def build_cue_rows(
             "OutFrame": 0 if is_loop else -1,
             "OutMpegFrame": 0 if is_loop else -1,
             "OutMpegAbs": 0 if is_loop else -1,
-            "Color": slot.memory_cue_color,
-            "ColorTableIndex": slot.memory_cue_color_table_index,
+            "Color": int(entry["color"]),
+            "ColorTableIndex": entry.get("color_table_index"),
             "ActiveLoop": 0 if is_loop else -1,
-            "Comment": slot.memory_cue_label,
+            "Comment": entry["comment"],
             "BeatLoopSize": 0,
             "CueMicrosec": 0,
         })

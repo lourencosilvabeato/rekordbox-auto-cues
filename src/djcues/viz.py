@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 
 from djcues.constants import CUE_SYSTEM_BY_PAD, KIND_TO_PAD
+from djcues.settings import COLOR_HEX, MEMORY_COLOR_CODES, get_settings
 from djcues.models import CuePoint, CueProposal, Track, WaveformPoint
 
 PHRASE_COLORS: dict[str, str] = {
@@ -20,14 +21,12 @@ PHRASE_COLORS: dict[str, str] = {
 }
 
 CUE_COLORS: dict[str, str] = {
-    "A": "#2ecc71",
-    "B": "#2ecc71",
-    "C": "#f1c40f",
-    "D": "#e74c3c",
-    "E": "#3498db",
-    "F": "#9b59b6",
-    "G": "#00bcd4",
-    "H": "#e67e22",
+    pad: get_settings().hot_cue_color_hex(pad) for pad in "ABCDEFGH"
+}
+
+# Memory cue color code (DjmdCue.Color) -> screen color
+MEMORY_CODE_HEX: dict[int, str] = {
+    code: COLOR_HEX[name] for name, code in MEMORY_COLOR_CODES.items()
 }
 
 
@@ -103,12 +102,7 @@ def _render_cue_markers(
     mem_nudge_count = 0
     for i, cue in enumerate(sorted(memory_cues, key=lambda c: c.position_ms)):
         left_pct = (cue.position_ms / total_ms) * 100
-        # Find which pad this memory cue belongs to via comment matching
-        marker_color = "#aaa"
-        for pad, slot in CUE_SYSTEM_BY_PAD.items():
-            if slot.memory_cue_label == cue.comment:
-                marker_color = CUE_COLORS.get(pad, "#aaa")
-                break
+        marker_color = MEMORY_CODE_HEX.get(cue.color, "#aaa")
         comment = html.escape(cue.comment)
         if abs(left_pct - prev_mem_pct) < OVERLAP_THRESHOLD_PCT:
             mem_nudge_count += 1
