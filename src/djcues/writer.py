@@ -147,10 +147,12 @@ def apply_session(session_path, dry_run=False, force=False) -> dict:
     One commit per track. Returns a summary dict.
     """
     import click
+    from pyrekordbox.utils import get_rekordbox_pid
+
     from djcues.db import get_db
 
     session_path = pathlib.Path(session_path)
-    with open(session_path) as f:
+    with open(session_path, encoding="utf-8") as f:
         session = json.load(f)
 
     tracks = session.get("tracks", {})
@@ -193,6 +195,13 @@ def apply_session(session_path, dry_run=False, force=False) -> dict:
     if dry_run:
         click.echo("Dry run — no changes written.")
         return result
+
+    if total_write == 0:
+        click.echo("Nothing to write: accept at least one track in the review page first.")
+        return result
+
+    if get_rekordbox_pid():
+        raise click.ClickException("rekordbox is running. Close it completely, then run this again.")
 
     db = get_db()
     backup_path = backup_database(db.db_directory / "master.db")

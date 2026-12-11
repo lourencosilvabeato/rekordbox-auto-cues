@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import json
+
+import click
+import pytest
+
+from djcues.writer import apply_session
+
 from djcues.constants import CUE_SYSTEM, CUE_SYSTEM_BY_PAD
 
 
@@ -171,3 +178,27 @@ def test_build_cue_rows_handles_auto_status():
 
     # "auto" should be treated as accepted — all 8 memory rows present
     assert len(mem_rows) == 8
+
+
+def _session(tmp_path, status):
+    path = tmp_path / "s.json"
+    track = {"title": "ATLÁNTIS 🔁", "status": status, "cues": {}, "memory_cues": {}}
+    path.write_text(json.dumps({"tracks": {"1": track}}, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_session_with_special_characters_can_be_read(tmp_path):
+    """Session files are UTF-8; on Windows the default encoding would fail on these titles."""
+    result = apply_session(_session(tmp_path, "accepted"), dry_run=True)
+    assert result["accepted"] == 1
+
+
+def test_apply_refuses_while_rekordbox_is_running(tmp_path, monkeypatch):
+    monkeypatch.setattr("pyrekordbox.utils.get_rekordbox_pid", lambda: 123)
+    with pytest.raises(click.ClickException, match="rekordbox is running"):
+        apply_session(_session(tmp_path, "accepted"))
+
+
+def test_apply_with_nothing_accepted_does_not_touch_the_database(tmp_path, monkeypatch):
+    monkeypatch.setattr("djcues.db.get_db", lambda: pytest.fail("opened the database"))
+    assert apply_session(_session(tmp_path, "skipped"))["written"] == 0

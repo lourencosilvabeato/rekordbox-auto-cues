@@ -19,13 +19,13 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio",
 ]
 dependencies = [
-    "pyrekordbox>=0.4.4",
+    "pyrekordbox>=0.5.0",
     "click>=8.0",
 ]
 
 [project.urls]
-Homepage = "https://github.com/mcroydon/djcues"
-Repository = "https://github.com/mcroydon/djcues"
+Repository = "https://github.com/lourencosilvabeato/djcues-techno"
+Original = "https://github.com/mcroydon/djcues"
 
 [dependency-groups]
 dev = [
