@@ -16,7 +16,7 @@ It is step 3 of the owner's DJ pipeline: **download tracks from Soulseek (separa
 
 ## Commands
 
-- `uv sync` to install, `uv run pytest` to test (64 tests passing as of 2026-12-09, all on synthetic tracks), `uv run djcues <cmd>`.
+- `uv sync` to install, `uv run pytest` to test (64 tests passing, on synthetic tracks; 5 in `test_db.py` need a library with a "Processed" playlist and are skipped otherwise), `uv run djcues <cmd>`.
 - CLI: `propose`, `viz`, `review`, `apply [--dry-run]`, `compare`. `propose/viz/review/compare` are read-only.
 - Python ≥ 3.11 (stdlib `tomllib`). Windows PowerShell environment.
 
@@ -36,9 +36,9 @@ It is step 3 of the owner's DJ pipeline: **download tracks from Soulseek (separa
 - Loops are 8 bars. Hot cue colors match the memory cue colors.
 - Why: the owner found upstream's memory cues too sparse for techno.
 
-## Status and next steps (2026-12-09)
+## Status and next steps (2026-12-11)
 
-Nothing has run against a real library yet. Next, in this order:
+Reading works on the prep PC's real library (rekordbox 7.3.0, pyrekordbox 0.4.4): `CueStrategy().propose()` ran on 8 test tracks (imported from `Techno\.session\aifftest`, not in a playlist). "Die Tonight" had 0 phrases there. `review` and `apply` are still untested on a real library. The owner plans to run djcues for real on the DJ PC, after a small test here. Steps 1 and 3 below are mostly done:
 1. On the prep PC: import a few techno tracks into rekordbox **with phrase analysis on** (Preferences → Analysis), put them in a test playlist, close rekordbox.
 2. Read-only first: `propose` / `review`. Then `apply --dry-run`, then a real `apply`.
 3. Confirm pyrekordbox 0.4.4 opens the current rekordbox `master.db` (upgrade to 0.5.0 if not).

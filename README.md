@@ -78,14 +78,32 @@ Keep the prep computer's library separate from the real one until the cues
 have been checked: anything synced or exported from a test run ends up in
 the real library.
 
+### Running djcues on the DJ computer
+
+1. Copy the playlist folders (the music) to the DJ computer and put them where
+   they will stay: rekordbox loses track of files that move.
+2. Back up its library: *File → Library → Backup Library*.
+3. Turn on phrase analysis (*Preferences → Analysis*), import the folders and
+   wait for the analysis to finish.
+4. Put only the new tracks in a playlist. djcues replaces every cue on the
+   tracks it writes, so leave out tracks cued by hand.
+5. Install djcues (below), close rekordbox, then follow steps 2-4 of the
+   [workflow](#workflow).
+
+The downloader isn't needed there, only the music files. Tags and genres are
+inside the files, so they come along.
+
 ### Status (December 2026)
 
-- Built and covered by automated tests (made-up tracks): 64 passing.
-- **Not yet run against a real rekordbox library.** First run on the prep
-  computer with a small test playlist, read-only (`propose` / `review`),
-  then a dry run, then a real write.
+- Built and covered by automated tests (made-up tracks): 64 passing. Five more
+  tests need a real library with a playlist called "Processed"; otherwise they
+  are skipped.
+- **Reads a real rekordbox 7.3.0 library** (2026-12-11, pyrekordbox 0.4.4):
+  proposals came out for 8 analyzed techno files. One of them had no phrases
+  stored, so it only got 3 of the 8 hot cues: re-analyze such tracks.
+- **Writing cues to a real library is not tested yet.** Next: the review page,
+  then a dry run, then a real write, on a small test playlist.
 - To confirm on a real library:
-  - that pyrekordbox 0.4.4 opens the latest rekordbox version (0.5.0 exists if not)
   - the orange **hot cue** color value for pad C (`38` is a best guess):
     set an orange hot cue by hand on one track and read its `ColorTableIndex`
   - the cue positions on real techno tracks, via the review page

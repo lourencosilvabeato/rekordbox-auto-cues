@@ -1,5 +1,19 @@
 import pytest
-from tests.conftest import requires_rekordbox
+from tests.conftest import requires_rekordbox as _requires_rekordbox
+
+
+def _has_playlist():
+    """These tests read a real library and expect a playlist of cued tracks called "Processed"."""
+    try:
+        from djcues.db import find_playlist
+        return find_playlist("Processed") is not None
+    except Exception:
+        return False
+
+
+def requires_rekordbox(func):
+    return _requires_rekordbox(
+        pytest.mark.skipif(not _has_playlist(), reason='no "Processed" playlist in this library')(func))
 
 
 @requires_rekordbox
