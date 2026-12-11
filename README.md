@@ -6,7 +6,7 @@ djcues reads the phrase analysis rekordbox already made for your tracks (intro, 
 - **Color-coded memory cues**, with a warning 16 bars before each big change
 - **You approve everything** before it is saved, and your library is backed up first
 
-![The djcues review page](djcues.png)
+![Proposed cues for one track: hot cues A to H above the waveform, memory cues below](djcues.png)
 
 It was made for techno and hard dance but works on any music with clear drops and breakdowns. It builds on [mcroydon/djcues](https://github.com/mcroydon/djcues) by Matt Croydon; see [what is different](#changes-from-the-original).
 
