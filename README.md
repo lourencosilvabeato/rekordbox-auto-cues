@@ -15,7 +15,6 @@ This tool sets hot cues and memory cues on your tracks for you. It reads the ana
 
 - **rekordbox 6 or 7** (the free plan is enough), with your tracks imported
 - **Python 3.11 or newer**, **[uv](https://docs.astral.sh/uv/)** and **Git**
-- **Access to this repo.** It is private: ask the owner to invite your GitHub account, then accept the invitation
 
 On Windows, install the programs from PowerShell, then close and reopen it:
 
@@ -33,7 +32,7 @@ cd rekordbox-auto-cues
 uv sync
 ```
 
-Git may open a window to sign in to GitHub: use the account that was invited.
+If Git says `Repository not found`, the repo is private at the moment: ask the owner to invite your GitHub account, then sign in with it when Git asks.
 
 Run every command below from this folder. To update later: `git pull`, then `uv sync`.
 
