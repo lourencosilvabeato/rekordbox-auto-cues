@@ -115,13 +115,13 @@ Hot cues are for jumping. Memory cues are markers that show you what is coming, 
 
 - **No clutter:** when two cues would sit very close together, only the more important one stays. Nothing is placed after the outro starts.
 - **They follow the hot cues:** if you move the drop (D) in the review page, its red cue and its orange warning move with it.
-- **Older CDJs** load only 10 memory cues from USB. Set `max_memory_cues = 10` in `cue-settings.toml` if you play on those. This limit works for techno and house only.
+- **Older CDJs** load only 10 memory cues from USB. Set `max_memory_cues = 10` in `cue-settings.toml` if you play on those.
 
 The exact rules for both kinds are in [Cue rules](docs/cue-rules.md).
 
 ## Make it yours
 
-Open `cue-settings.toml` in any text editor to change the colors, loop length, how early the warnings come and how many memory cues you get. Each line has a note. Save it and run `review` again. The lengths in that file are for techno and house; the colors are for every style.
+Open `cue-settings.toml` in any text editor to change the colors, loop length, how early the warnings come and how many memory cues you get. Each line has a note. Save it and run `review` again. The lengths in that file are for techno and house; the colors and the memory cue limit are for every style.
 
 For a single run, `--offset 8` changes the warning distance and `--loop-bars 4` the loop length, both in bars.
 

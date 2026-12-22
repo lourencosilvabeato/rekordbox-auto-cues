@@ -74,7 +74,7 @@ Every pad keeps the same job in all styles: **B** gets you in, **C** is the voca
 
 **Double speed.** rekordbox counts some slow songs twice as fast (a 90 BPM kizomba reads 180). From 165 BPM up, all lengths are doubled, so loops and warnings still last the same real bars. `kizomba` loops are not doubled.
 
-These lengths don't come from `cue-settings.toml`; `--loop-bars` and `--offset` change them for one run. Colors do come from that file.
+These lengths don't come from `cue-settings.toml`; `--loop-bars` and `--offset` change them for one run. Colors and `max_memory_cues` do come from that file.
 
 ## Memory cues
 
@@ -95,7 +95,7 @@ closer than 4 bars are merged, keeping the more important one
 orange warning also removes aqua cues less than 8 bars before it, and any
 between it and the change it announces. Nothing is placed
 after the mix-out point.
-`max_memory_cues` caps the count (older CDJs reading USB load only 10). It works for techno and house only.
+`max_memory_cues` caps the count (older CDJs reading USB load only 10).
 
 In the review page, moving or skipping a hot cue also moves or skips the
 memory cues that belong to it (e.g. moving D moves the red Drop cue and its

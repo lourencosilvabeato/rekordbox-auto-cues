@@ -883,7 +883,7 @@ class CueStrategy:
         found = propose_songs(
             track, self.loop_length_bars, self.memory_offset_bars,
             {role: self.settings.memory_color_code(role) for role in MEMORY_ROLES},
-            self.style,
+            self.style, self.settings.max_memory_cues,
         )
         hot_cues = [
             CuePoint(

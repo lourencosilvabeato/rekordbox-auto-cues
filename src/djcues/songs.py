@@ -305,9 +305,10 @@ def _overlap(a: Span, b: Span) -> int:
 
 def propose_songs(
     track: Track, loop: int = LOOP_BARS, warn: int = WARNING_BARS, colors=None,
-    style: str = "hiphop",
+    style: str = "hiphop", max_memory_cues: int = 0,
 ) -> SongCues:
-    """Positions, loops and memory cues for one song. *colors*: role -> color code."""
+    """Positions, loops and memory cues for one song. *colors*: role -> color code.
+    *max_memory_cues*: 0 = no limit, else the least important ones are dropped."""
     bars = _Bars(track)
     bg, u = bars.bg, bars.unit
     names, hook = PAD_NAMES[style], "Drop" if style == "funk" else "Peak"
@@ -622,6 +623,8 @@ def propose_songs(
     for c in sorted(cands, key=lambda c: (-c[1], c[4] is None, c[0])):
         if c[0] <= pos["G"] + 1 and all(abs(c[0] - k[0]) >= merge - 1 for k in kept):
             kept.append(c)
+    if max_memory_cues > 0:  # kept is in priority order
+        kept = kept[:max_memory_cues]
     memory = [
         CuePoint(kind=0, position_ms=ms, loop_end_ms=None, color_table_index=None,
                  color=(colors or {}).get(role, 0), comment=text, role=role,

@@ -292,3 +292,21 @@ def test_kizomba_loops_are_not_doubled_at_double_speed():
              bpm=180.0)
     loop = cue(bars(t, "kizomba")[1], "H")
     assert loop.loop_end_ms - loop.position_ms == pytest.approx(t.beat_grid.bars_to_ms(8))
+
+
+@pytest.mark.parametrize("style", ["hiphop", "pop", "funk", "kizomba"])
+def test_max_memory_cues_keeps_the_most_important(style):
+    t = song(MISSED, 107, MISSED_SOUND, MISSED_PATTERN)
+
+    def memory(limit):
+        p = CueStrategy(settings=Settings(max_memory_cues=limit), style=style).propose(t)
+        return [(c.position_ms, c.comment, c.role) for c in p.memory_cues]
+
+    every = memory(0)
+    assert len(every) > 5
+    assert memory(len(every)) == every
+    capped = memory(5)
+    assert len(capped) == 5
+    assert capped == [c for c in every if c in capped]  # still in song order
+    assert {"Start", "Outro"} <= {c[1] for c in capped}
+    assert not any(c[2] in ("warning", "structure") for c in capped)  # these go first
