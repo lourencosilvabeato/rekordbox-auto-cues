@@ -1,4 +1,4 @@
-# djcues: automatic cue points for techno in rekordbox
+# djcues: automatic cue points for techno and house in rekordbox
 
 djcues reads the phrase analysis rekordbox already made for your tracks (intro, build-up, drop, breakdown, outro), works out where the cue points should go, shows them to you in your browser, and saves the ones you accept into rekordbox.
 
@@ -8,9 +8,9 @@ djcues reads the phrase analysis rekordbox already made for your tracks (intro, 
 
 ![Proposed cues for one track: hot cues A to H above the waveform, memory cues below](djcues.png)
 
-It was made for techno and hard dance but works on any music with clear drops and breakdowns. It builds on [mcroydon/djcues](https://github.com/mcroydon/djcues) by Matt Croydon; see [what is different](#changes-from-the-original).
+It has one set of rules for techno and hard dance (the default) and one for [house](#house). Other music with clear drops and breakdowns can work too. It builds on [mcroydon/djcues](https://github.com/mcroydon/djcues) by Matt Croydon; see [what is different](#changes-from-the-original).
 
-> **Status: beta.** Reading tracks and proposing cues works on a real rekordbox 7.3.0 library on Windows. Saving cues is only covered by automated tests so far, so **try it on a small playlist first**. It should also run on macOS, but that is untested.
+> **Status: beta.** Reading tracks and proposing cues works on a real rekordbox 7.3.0 library on Windows. The house rules are new and were tuned on 24 songs. Saving cues is only covered by automated tests so far, so **try it on a small playlist first**. It should also run on macOS, but that is untested.
 
 ## What you need
 
@@ -51,8 +51,11 @@ Run every command below from this folder. To update later: `git pull`, then `uv 
 5. Open the review page in your browser:
 
    ```powershell
-   uv run djcues review "djcues test" --all
+   uv run djcues review "djcues test" --all                 # techno
+   uv run djcues review "djcues test" --all --style house   # house
    ```
+
+   Use one style per playlist. Listen first to tracks with a **CHECK** label: djcues had to guess something there. Don't run `review` again halfway through, it starts the session over.
 
    **Accept** or **Skip** each track. To move a cue, click it and press the left or right arrow (one bar at a time); **Delete** drops it. When you are done, press `Ctrl+C` in PowerShell.
 
@@ -69,11 +72,15 @@ The session file is named after your playlist; step 5 prints the exact command t
 
 ## Cue System
 
+The words used below: a **bar** is 4 beats. A **drop** is a full-power part, a **breakdown** is a part where the kick and bass fall away, and a **groove** is a steady part with a beat. rekordbox calls them *Chorus*, *Down* (or *Bridge*) and *Up* (or *Verse*).
+
 Up to 8 hot cues, plus memory cues
 placed on the track's structure and colored by purpose. Colors, loop length,
 warning distance and the other rules live in `cue-settings.toml`.
 
 ### Hot cues
+
+These are the techno rules. [House](#house) changes some of them.
 
 | Pad | Hot Cue         | Color  | Where it goes |
 |-----|-----------------|--------|---------------|
@@ -145,6 +152,31 @@ Open `cue-settings.toml` in any text editor. You can change the colors, the loop
 
 `--offset 8` (warning distance) and `--loop-bars 4` (loop length) change those for a single run.
 
+To change where the cues go, you edit the code:
+
+- **Techno rules:** `CueStrategy.propose()` in `src/djcues/strategy.py`, one commented block per pad.
+- **House rules:** `src/djcues/house.py`. The limits, such as how little bass counts as a breakdown, are at the top.
+- **A new style:** add its name to `STYLES` in `strategy.py`, put its rules in their own file like `house.py`, and call them where `propose()` checks `if house`. `--style` then accepts the new name.
+
+Add a test for each rule you change. `tests/test_house.py` shows how to describe a made-up song in a few lines, so you don't need rekordbox to test.
+
+### Use it from Python
+
+Reading and proposing never change your library:
+
+```python
+from djcues.constants import KIND_TO_PAD
+from djcues.db import find_playlist, load_playlist_tracks
+from djcues.strategy import CueStrategy
+
+playlist = find_playlist("djcues test")
+for track in load_playlist_tracks(playlist.ID):
+    proposal = CueStrategy(style="house").propose(track)
+    print(track.title, proposal.warnings)
+    for cue in proposal.hot_cues:
+        print(" ", KIND_TO_PAD[cue.kind], cue.comment, round(cue.position_ms / 1000, 1), "s")
+```
+
 ## All commands
 
 Add a track name instead of `--all` to work on one track. Only `apply` changes anything.
@@ -166,6 +198,7 @@ Add a track name instead of `--all` to work on one track. Only `apply` changes a
 | `Playlist not found` | Type the name exactly as in rekordbox, capitals included |
 | `Skipping ... (no phrase data)` | Turn on Phrase in *Preferences → Analysis*, then analyze that track again |
 | A track gets only a few hot cues | rekordbox found no drop or breakdown in it. `propose` says which cue was left out and why |
+| The drop or breakdown is in the wrong place on house | Run `review` with `--style house` |
 | Cues are off the beat | djcues needs a fixed-tempo grid. Set the BPM/Grid analysis mode to Normal (not Dynamic), analyze the track again and check its grid, then run the review again |
 | `PermissionError ... masterPlaylists6.xml` | rekordbox is busy saving (for example during analysis). Wait a moment or close it, then try again |
 | `rekordbox is running` | Close rekordbox fully before `apply` |
@@ -188,6 +221,8 @@ Either run djcues there, or carry the tracks over with a USB drive: export the p
 
 ## Changes from the original
 
+- **House rules** (`--style house`), next to the techno ones.
+- **Sound check:** rekordbox's section names are compared with the loudness and bass, and doubtful tracks get a CHECK label.
 - **Memory cues** are generated from the track structure instead of one per
   pad: any number per track, each with its own color, label and purpose.
   Consecutive phrases with the same label are joined into one section;
@@ -226,7 +261,8 @@ src/djcues/
     writer.py       # DB backup and cue writes
     cli.py          # Click CLI (propose, compare, viz, review, apply)
 tests/
-    test_memory_cues.py  # Tests for this version's cue system
+    test_memory_cues.py  # Tests for the techno cue system
+    test_house.py        # Tests for the house rules
 ```
 
 ## Development

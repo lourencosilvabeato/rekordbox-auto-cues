@@ -188,7 +188,7 @@ def test_g_on_outro_start_and_h_on_its_last_8_bars():
     assert hot(p, "H").position_ms == BG.beat_to_ms(bar(217))
 
 
-# --- techno corrections of 2026-12-22 (bars from the owner's own tracks) -----
+# --- techno corrections of 2026-12-22 (bars from real tracks) -----
 
 def loud(track, levels):
     """Waveform from [(start_bar, height), ...], one level until the next."""
