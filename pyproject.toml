@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/lourencosilvabeato/djcues-techno"
+Repository = "https://github.com/lourencosilvabeato/rekordbox-auto-cues"
 Original = "https://github.com/mcroydon/djcues"
 
 [dependency-groups]

@@ -1,6 +1,6 @@
-# djcues: automatic cue points for rekordbox
+# Rekordbox Auto Cues
 
-djcues sets hot cues and memory cues on your tracks for you. It reads the analysis rekordbox already made (intro, build-up, drop, breakdown, outro), works out where the cues should go and shows them in your browser. The ones you accept are saved in rekordbox.
+This tool sets hot cues and memory cues on your tracks for you. It reads the analysis rekordbox already made (intro, build-up, drop, breakdown, outro), works out where the cues should go and shows them in your browser. The ones you accept are saved in rekordbox. You run it with the command `djcues`, the name of the project it is based on.
 
 - **Up to 8 hot cues per track**, always on the same pads: drop on D, breakdown on E, outro on G...
 - **Colored memory cues**, with a warning before each big change
@@ -28,8 +28,8 @@ winget install --id Git.Git -e
 ## Install
 
 ```powershell
-git clone https://github.com/lourencosilvabeato/djcues-techno.git
-cd djcues-techno
+git clone https://github.com/lourencosilvabeato/rekordbox-auto-cues.git
+cd rekordbox-auto-cues
 uv sync
 ```
 

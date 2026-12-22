@@ -70,9 +70,17 @@ tests/
 
 `uv run pytest` runs them. The ones in `test_db.py` need a rekordbox library with a playlist of cued tracks called `Processed`, and are skipped otherwise.
 
-## Branches
+## Updates from the original
 
-`techno` is this version. `main` mirrors the original project.
+There is one branch, `main`. To bring in changes from the original project:
+
+```powershell
+git remote add upstream https://github.com/mcroydon/djcues.git   # once
+git fetch upstream
+git merge upstream/main
+```
+
+The notice in `CREDITS.md` replaces the original `LICENSE` file, so leave that file out when a merge brings it back.
 
 ## Changes from the original
 
