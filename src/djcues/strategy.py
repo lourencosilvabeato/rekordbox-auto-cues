@@ -10,7 +10,11 @@ from djcues.house import (
     house_breakdown, house_drop, house_loop_and_vocal, house_phrases,
 )
 from djcues.models import BeatGrid, CuePoint, CueProposal, Phrase, Section, Track
-from djcues.settings import Settings, get_settings
+from djcues.settings import MEMORY_ROLES, Settings, get_settings
+from djcues.songs import (
+    KIZOMBA_LOOP_BARS, LOOP_BARS, PAD_NAMES, SONG_STYLES, WARNING_BARS, propose_songs,
+)
+from djcues.tempo import straighten, to_real_time
 
 # Phrase labels that mean "groove / build" (High mood: Up; Mid/Low mood: Verse).
 GROOVE_LABELS = ("Up", "Verse1", "Verse2", "Verse3", "Verse4", "Verse5", "Verse6")
@@ -366,7 +370,7 @@ def _find_stable_loop(
     return None
 
 
-STYLES = ("techno", "house")
+STYLES = ("techno", "house", *SONG_STYLES)
 
 
 class CueStrategy:
@@ -383,6 +387,10 @@ class CueStrategy:
             raise ValueError(f"unknown style {style!r}, use one of {', '.join(STYLES)}")
         self.style = style
         self.settings = settings or get_settings()
+        if style in SONG_STYLES:  # shorter than the settings file's club values
+            memory_offset_bars = WARNING_BARS if memory_offset_bars is None else memory_offset_bars
+            if loop_length_bars is None:
+                loop_length_bars = KIZOMBA_LOOP_BARS if style == "kizomba" else LOOP_BARS
         self.memory_offset_bars = (
             memory_offset_bars if memory_offset_bars is not None else self.settings.warning_bars
         )
@@ -393,6 +401,10 @@ class CueStrategy:
 
     def propose(self, track: Track) -> CueProposal:
         """Generate a cue proposal for a track based on its phrase structure."""
+        if track.beat_grid.beats_ms:
+            return to_real_time(self.propose(straighten(track)), track)
+        if self.style in SONG_STYLES:
+            return self._propose_songs(track)
         bg = track.beat_grid
         phrases = track.phrases
         hot_cues: list[CuePoint] = []
@@ -865,6 +877,33 @@ class CueStrategy:
             notes=notes,
             warnings=warnings,
             phrases=phrases,
+        )
+
+    def _propose_songs(self, track: Track) -> CueProposal:
+        found = propose_songs(
+            track, self.loop_length_bars, self.memory_offset_bars,
+            {role: self.settings.memory_color_code(role) for role in MEMORY_ROLES},
+            self.style,
+        )
+        hot_cues = [
+            CuePoint(
+                kind=slot.kind,
+                position_ms=found.positions[slot.pad],
+                loop_end_ms=(
+                    found.positions[slot.pad]
+                    + track.beat_grid.bars_to_ms(found.loop_bars[slot.pad])
+                    if slot.is_loop else None
+                ),
+                color_table_index=slot.hot_cue_color_table_index,
+                color=slot.hot_cue_color,
+                comment=PAD_NAMES[self.style][slot.pad],
+            )
+            for slot in self.cue_system if slot.pad in found.positions
+        ]
+        return CueProposal(
+            track=track, hot_cues=hot_cues, memory_cues=found.memory_cues,
+            confidence=found.confidence, notes=found.notes, warnings=found.warnings,
+            phrases=found.phrases,
         )
 
     @staticmethod

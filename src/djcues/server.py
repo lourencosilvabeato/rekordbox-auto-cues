@@ -13,6 +13,8 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from djcues.models import BeatGrid
+
 
 class ReviewHandler(BaseHTTPRequestHandler):
     """Request handler for the review session server.
@@ -206,11 +208,18 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if "original_ms" not in cue_entry:
                 cue_entry["original_ms"] = cue_entry["position_ms"]
 
+            grid = None  # only for songs whose tempo changes
+            if tdata.get("beats_ms"):
+                grid = BeatGrid(tdata["beats_ms"][0], tdata.get("bpm", 128.0), tdata["beats_ms"])
+
             old_position = cue_entry["position_ms"]
             new_position = body.get("position_ms", old_position)
             old_loop_end = cue_entry.get("loop_end_ms")
             if "loop_end_ms" in body:
                 new_loop_end = body["loop_end_ms"]
+            elif old_loop_end is not None and grid:
+                beats = grid.ms_to_beat(old_loop_end) - grid.ms_to_beat(old_position)
+                new_loop_end = grid.beat_to_ms(grid.ms_to_beat(new_position) + beats)
             elif old_loop_end is not None:
                 # Keep the loop length when the loop start moves
                 new_loop_end = old_loop_end + (new_position - old_position)
@@ -226,6 +235,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
             first_beat = tdata.get("first_beat_ms", 0)
             for mc in linked:
                 mem_pos = new_position - mc.get("offset_bars", 0) * bar_ms
+                if grid and mc.get("offset_bars", 0):
+                    beat = grid.ms_to_beat(new_position) - 4 * mc["offset_bars"]
+                    mem_pos = grid.beat_to_ms(beat) if beat >= 1 else first_beat - 1
                 if mem_pos < first_beat:
                     # A warning would now fall before the track starts
                     mc["status"] = "skipped"

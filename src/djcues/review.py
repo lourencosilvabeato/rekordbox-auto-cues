@@ -39,6 +39,8 @@ def create_session(
                 "loop_end_ms": hc.loop_end_ms,
                 "status": "pending",
             }
+            if hc.comment != CUE_SYSTEM_BY_PAD[pad].hot_cue_label:
+                cues_dict[pad]["comment"] = hc.comment
 
         # Memory cues keyed by 1-indexed string. Each entry carries its own
         # color, label and purpose, plus the hot cue it follows (anchor) and
@@ -66,6 +68,8 @@ def create_session(
             "cues": cues_dict,
             "memory_cues": memory_cues_dict,
         }
+        if track.beat_grid.beats_ms:
+            tracks_dict[str(track.id)]["beats_ms"] = track.beat_grid.beats_ms
 
     return {
         "playlist": playlist_name,
@@ -127,12 +131,16 @@ def render_review_html(
                 f'<span class="overwrite-badge check-badge">CHECK: {html.escape(warning)}</span>'
             )
 
+        beats = track.beat_grid.beats_ms
+        beats_attr = f"data-beats-ms='{json.dumps([round(b, 2) for b in beats])}' " if beats else ""
+
         track_cards.append(
             f'<div class="track-card review-card" '
             f'data-track-id="{track.id}" '
             f'data-bpm="{track.bpm}" '
             f'data-first-beat-ms="{track.beat_grid.first_beat_ms}" '
             f'data-duration-ms="{track.duration_ms}" '
+            f"{beats_attr}"
             f"data-cues='{cues_json}'>"
             f'<div class="review-controls">'
             f'<div class="review-controls-left">'
@@ -458,6 +466,17 @@ document.addEventListener('keydown', function(e) {{
     const rawBeat = (newPos - firstBeatMs) / msPerBeat + 1;
     const snappedBeat = Math.max(1, Math.round(rawBeat));
     newPos = firstBeatMs + (snappedBeat - 1) * msPerBeat;
+
+    // The tempo changes: move 4 beats along rekordbox's own grid
+    const beats = JSON.parse(card.getAttribute('data-beats-ms') || 'null');
+    if (beats) {{
+      let near = 0;
+      beats.forEach(function(ms, i) {{
+        if (Math.abs(ms - cueInfo.position_ms) < Math.abs(beats[near] - cueInfo.position_ms)) near = i;
+      }});
+      const target = near + direction * 4;
+      newPos = beats[target >= 0 && target < beats.length ? target : near];
+    }}
 
     // Clamp to track bounds
     newPos = Math.max(0, Math.min(newPos, durationMs));

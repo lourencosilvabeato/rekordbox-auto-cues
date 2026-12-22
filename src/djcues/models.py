@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass, field
 
 
 @dataclass
 class BeatGrid:
-    """Beat timing derived from BPM and first beat position."""
+    """Beat timing derived from BPM and first beat position.
+
+    With *beats_ms* (every beat of a grid that one BPM can't describe) beats are
+    looked up instead of calculated.
+    """
 
     first_beat_ms: float
     bpm: float
+    beats_ms: list[float] | None = None
 
     @property
     def ms_per_beat(self) -> float:
@@ -18,10 +24,24 @@ class BeatGrid:
 
     def beat_to_ms(self, beat: int) -> float:
         """Convert a 1-indexed beat number to milliseconds."""
+        if self.beats_ms:
+            i = beat - 1
+            last = len(self.beats_ms) - 1
+            if i > last:
+                return self.beats_ms[last] + (i - last) * self.ms_per_beat
+            if i >= 0:
+                return self.beats_ms[i]
         return self.first_beat_ms + (beat - 1) * self.ms_per_beat
 
     def ms_to_beat(self, ms: float) -> int:
         """Convert milliseconds to the nearest 1-indexed beat number."""
+        if self.beats_ms:
+            i = bisect_left(self.beats_ms, ms)
+            if i == len(self.beats_ms):
+                return i + max(0, round((ms - self.beats_ms[-1]) / self.ms_per_beat))
+            if i > 0 and ms - self.beats_ms[i - 1] <= self.beats_ms[i] - ms:
+                i -= 1
+            return i + 1
         raw = (ms - self.first_beat_ms) / self.ms_per_beat + 1
         return max(1, round(raw))
 
@@ -119,6 +139,8 @@ class Track:
     phrases: list[Phrase]
     beat_grid: BeatGrid
     waveform: list[WaveformPoint] | None = None  # color waveform data
+    # Full waveform (heights, colors) as numpy arrays, 150 points a second (songs.py)
+    waveform_detail: tuple | None = None
     vocal_track: list[int] | None = None  # per-frame vocal confidence (0-4), ~46ms per frame
 
 

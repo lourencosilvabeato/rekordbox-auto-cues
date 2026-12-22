@@ -12,6 +12,9 @@ from djcues.models import BeatGrid, CuePoint, Phrase, Track, WaveformPoint
 
 logger = logging.getLogger(__name__)
 
+# A grid is read beat by beat when one BPM is off by more than this somewhere
+GRID_TOLERANCE_MS = 10
+
 _db: MasterDatabase | None = None
 
 
@@ -40,12 +43,13 @@ def find_playlist(name: str) -> Any | None:
 
 
 def _extract_beat_grid(track_content: Any) -> BeatGrid:
-    """Extract BPM and first beat position from a track's analysis files."""
+    """Extract the beat grid: BPM and first beat, plus every beat if the tempo changes."""
     db = get_db()
     bpm = track_content.BPM / 100
 
     # Try to get first beat from ANLZ beat grid
     first_beat_ms = 0.0
+    beats_ms = None
     try:
         anlz_files = db.read_anlz_files(track_content)
         for path, af in anlz_files.items():
@@ -56,11 +60,18 @@ def _extract_beat_grid(track_content: Any) -> BeatGrid:
                         if len(times) > 0:
                             # times are in seconds, convert to ms
                             first_beat_ms = float(times[0]) * 1000
+                            fixed = BeatGrid(first_beat_ms=first_beat_ms, bpm=bpm)
+                            beats = [float(t) * 1000 for t in times]
+                            if len(beats) > 1 and all(a < b for a, b in zip(beats, beats[1:])) and any(
+                                abs(ms - fixed.beat_to_ms(i + 1)) > GRID_TOLERANCE_MS
+                                for i, ms in enumerate(beats)
+                            ):
+                                beats_ms = beats
                         break
     except Exception as e:
         logger.warning("Could not read beat grid for %s: %s", track_content.Title, e)
 
-    return BeatGrid(first_beat_ms=first_beat_ms, bpm=bpm)
+    return BeatGrid(first_beat_ms=first_beat_ms, bpm=bpm, beats_ms=beats_ms)
 
 
 def _extract_phrases(track_content: Any, beat_grid: BeatGrid) -> list[Phrase]:
@@ -157,6 +168,19 @@ def _extract_waveform(track_content: Any, max_points: int = 800) -> list[Wavefor
     return None
 
 
+def _extract_waveform_detail(track_content: Any) -> tuple | None:
+    """The full color waveform (heights, colors), 150 points a second."""
+    try:
+        for path, af in get_db().read_anlz_files(track_content).items():
+            if path.suffix == ".EXT":
+                for tag in af.tags:
+                    if type(tag).__name__ == "PWV5AnlzTag":
+                        return tag.get()
+    except Exception as e:
+        logger.warning("Could not read waveform for %s: %s", track_content.Title, e)
+    return None
+
+
 def _extract_vocal_track(track_content: Any) -> list[int] | None:
     """Extract PVDI vocal detection data from the .2EX ANLZ file.
 
@@ -212,6 +236,7 @@ def load_track(track_content: Any) -> Track:
         phrases=phrases,
         beat_grid=beat_grid,
         waveform=waveform,
+        waveform_detail=_extract_waveform_detail(track_content),
         vocal_track=vocal_track,
     )
 

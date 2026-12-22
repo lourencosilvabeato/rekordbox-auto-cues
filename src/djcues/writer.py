@@ -68,7 +68,7 @@ def build_cue_rows(
             "Color": slot.hot_cue_color,
             "ColorTableIndex": slot.hot_cue_color_table_index,
             "ActiveLoop": 0 if is_loop else -1,
-            "Comment": slot.hot_cue_label,
+            "Comment": entry.get("comment") or slot.hot_cue_label,
             "BeatLoopSize": 0,
             "CueMicrosec": 0,
         })
@@ -245,7 +245,7 @@ def apply_session(session_path, dry_run=False, force=False) -> dict:
             for pad, d in sorted(new_hot):
                 from djcues.constants import CUE_SYSTEM_BY_PAD
                 slot = CUE_SYSTEM_BY_PAD.get(pad)
-                label = slot.hot_cue_label if slot else pad
+                label = d.get("comment") or (slot.hot_cue_label if slot else pad)
                 click.echo(f"      [{pad}] {label:20s} {_format_ms(d['position_ms'])}")
             click.echo()
 

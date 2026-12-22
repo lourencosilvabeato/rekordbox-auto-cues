@@ -130,13 +130,15 @@ def _render_cue_markers(
     return "\n".join(markers)
 
 
-def _render_confidence_bars(confidence: dict[str, float]) -> str:
+def _render_confidence_bars(
+    confidence: dict[str, float], names: dict[str, str] | None = None,
+) -> str:
     """Render per-slot confidence bars."""
     bars = []
     for pad in "ABCDEFGH":
         conf = confidence.get(pad, 0.0)
         slot = CUE_SYSTEM_BY_PAD.get(pad)
-        label = html.escape(slot.hot_cue_label) if slot else pad
+        label = html.escape((names or {}).get(pad) or (slot.hot_cue_label if slot else pad))
         color = CUE_COLORS.get(pad, "#aaa")
         pct = conf * 100
         bars.append(
@@ -464,7 +466,9 @@ def _render_track_body(
             track.phrases, total_ms, waveform=wf, vocal_track=vt,
         )
 
-    confidence_html = _render_confidence_bars(proposal.confidence)
+    confidence_html = _render_confidence_bars(
+        proposal.confidence, {KIND_TO_PAD.get(c.kind, "?"): c.comment for c in proposal.hot_cues}
+    )
 
     notes_html = ""
     if proposal.notes:
