@@ -9,7 +9,7 @@ This tool sets hot cues and memory cues on your tracks for you. It reads the ana
 
 ![Proposed cues for one track: hot cues A to H above the waveform, memory cues below](djcues.png)
 
-> **Status: beta.** Proposing cues is tested on a real rekordbox 7.3.0 library on Windows. Saving them is only covered by automated tests so far, so **start with a small playlist**. Techno is the most tested style; kizomba the least (4 songs). macOS should work but is untested.
+> **Status: beta.** Proposing and saving cues is tested on a real rekordbox 7 library on Windows: 1,131 songs in all styles, and every cue was saved as proposed. Where the cues land is still a best guess: about 1 song in 4 got a **CHECK** label, most often in hip hop and pop. So **start with a small playlist** and listen. Techno is the most tested style; kizomba the least (11 songs). macOS should work but is untested.
 
 ## What you need
 
