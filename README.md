@@ -78,28 +78,39 @@ warning distance and the other rules live in `cue-settings.toml`.
 | Pad | Hot Cue         | Color  | Where it goes |
 |-----|-----------------|--------|---------------|
 | A   | First Beat      | Green  | Beat 1 |
-| B   | Groove Loop     | Green  | 8-bar loop at the first Up (or Verse) section before the Drop. If that lands on A or C, or after the Drop: 16 bars after the first beat |
-| C   | Vocal / Buildup | Orange | First strong vocal before the Drop; without vocals, the last Up before the Drop |
-| D   | Drop            | Red    | First Chorus after 20% of the track |
-| E   | Breakdown       | Blue   | First Down/Bridge after the Drop |
+| B   | Groove Loop     | Green  | 8-bar loop at the first section after the intro with real energy (Up, Verse or Chorus), always before C and D. Shorter loop if 8 bars would run into them |
+| C   | Vocal / Buildup | Orange | First clear vocal between the end of B's loop and the Drop. Without one: the last Up before the Drop, else the breakdown before it, else 8 bars before it |
+| D   | Drop            | Red    | First Chorus after 20% of the track, moved back to where that drop begins if rekordbox split it. A groove that starts in the first 10% is skipped |
+| E   | Breakdown       | Blue   | First Down/Bridge after the Drop. If none: a quiet section after the Drop that rekordbox named differently, else the breakdown just before the Drop |
 | F   | Drop 2          | Red    | First Chorus after the Breakdown (or after the Drop, past the end of the first drop). If none is labeled: first energy recovery after the Drop |
-| G   | Outro           | Green  | First Outro phrase |
-| H   | Outro Loop      | Green  | 8-bar loop starting 16 bars before the end (Outro start if the outro is shorter) |
+| G   | Outro           | Green  | Mix-out point: the last full-energy section with at least 14 bars of music left (silence at the end does not count). Short endings: the last 8-bar step after the last drop where H's loop fits |
+| H   | Outro Loop      | Green  | The last clean 8 bars from G on (no fill, fade or gap of more than a beat), to hold the groove during a transition. Same place as G when nothing later is clean; 4 bars when no 8 are |
+
+### When rekordbox misreads a song
+
+djcues checks rekordbox's section names against the loudness and bass. If a
+"drop" has no power, or a "breakdown" before a later drop is at full power, it
+keeps the section boundaries but names the sections from the sound. The review
+page then shows a **CHECK** label on that track. Tracks that rekordbox read as a
+calmer song (Verse/Bridge) but that sound consistent only get the label.
 
 ### Memory cues
 
 | Color  | Purpose    | Where |
 |--------|------------|-------|
-| Green  | Mix point  | Track start, outro start |
+| Green  | Mix point  | Track start, mix-out point (G) |
 | Orange | Warning    | 16 bars before the Drop, Breakdown, Drop 2 and Outro |
 | Red    | Drop       | Drop, Drop 2 and other drop sections |
-| Blue   | Breakdown  | Breakdown and other low-energy sections |
+| Blue   | Breakdown  | Breakdown and other low-energy sections. One breakdown lasts until the next drop: changes inside it get no cue |
 | Aqua   | Structure  | Other phrase changes, plus a marker every 32 bars inside long sections |
 
 Consecutive phrases with the same label are treated as one section, so a
 drop that rekordbox splits in two gets no marker in the middle. Memory cues
 closer than 4 bars are merged, keeping the more important one
-(drop/breakdown/mix point > warning > phrase change > fill-in marker).
+(drop/breakdown/mix point > warning > phrase change > fill-in marker). An
+orange warning also removes aqua cues less than 8 bars before it, and any
+between it and the change it announces. Nothing is placed
+after the mix-out point.
 `max_memory_cues` caps the count (older CDJs reading USB load only 10).
 
 In the review page, moving or skipping a hot cue also moves or skips the
@@ -152,7 +163,7 @@ Either run djcues there, or carry the tracks over with a USB drive: export the p
 
 2. **Vocal detection (PVDI)**: rekordbox's vocal detection data (stored in `.2EX` ANLZ files) provides per-frame vocal confidence. djcues uses the first strong vocal onset to place the Vocal/Buildup cue.
 
-3. **Waveform (PWV5)**: The color waveform detail data is extracted and rendered in the HTML visualizer for visual reference.
+3. **Waveform (PWV5)**: The color waveform detail data is drawn in the HTML pages, and its height tells djcues how loud each section is and where the music really ends (for B, G, H and the F backup).
 
 4. **Beat grid**: All cue positions are snapped to the beat grid for precise alignment.
 
@@ -162,10 +173,11 @@ Either run djcues there, or carry the tracks over with a USB drive: export the p
   pad: any number per track, each with its own color, label and purpose.
   Consecutive phrases with the same label are joined into one section;
   cues closer than `merge_within_bars` are merged by priority; optional cap.
-- **Hot cues:** B = groove loop at the first Up/Verse (fallback 16 bars after
-  the first beat); F = first drop after the breakdown, with the energy method
-  only as backup (and its first recovery, not the second); H = loop 16 bars
-  before the end; loops 8 bars; colors from `cue-settings.toml`.
+- **Hot cues:** B = groove loop at the first section with energy; C always
+  after B; D = start of the whole drop; F = first drop after the breakdown,
+  with the energy method only as backup (and its first recovery, not the
+  second); G on the last full-energy section with room to mix out, H on the
+  last clean loop after it; loops 8 bars; colors from `cue-settings.toml`.
 - **Bug fix:** memory cues used to take their color, label and loop setting
   from their *number*. On a track with a missing hot cue (e.g. no detected
   drop) every later memory cue got the wrong name and color. Each memory cue

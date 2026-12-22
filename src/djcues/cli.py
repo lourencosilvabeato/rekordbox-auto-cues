@@ -32,6 +32,9 @@ def _print_proposal(proposal, track):
     click.echo(f"  BPM: {track.bpm:.1f}")
     click.echo(f"{'=' * 60}")
 
+    for warning in proposal.warnings:
+        click.echo(f"\n  CHECK: {warning}")
+
     # Phrases
     click.echo(f"\n  Phrases ({len(track.phrases)}):")
     for p in track.phrases:

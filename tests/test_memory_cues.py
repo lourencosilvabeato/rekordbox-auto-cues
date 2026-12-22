@@ -155,10 +155,11 @@ def test_memory_cues_are_not_loops():
 
 # --- hot cue rules ----------------------------------------------------------
 
-def test_b_moves_when_first_up_collides_with_c():
+def test_b_on_first_section_and_c_after_its_loop():
+    """One long Up before the drop: B starts it, C goes 8 bars before the drop."""
     p = propose(make_track(EXAMPLE, 225))
-    assert hot(p, "C").position_ms == BG.beat_to_ms(bar(33))
-    assert hot(p, "B").position_ms == BG.beat_to_ms(bar(17))
+    assert hot(p, "B").position_ms == BG.beat_to_ms(bar(33))
+    assert hot(p, "C").position_ms == BG.beat_to_ms(bar(57))
 
 
 def test_b_moves_when_up_starts_on_beat_1():
@@ -181,16 +182,201 @@ def test_hot_loops_are_8_bars():
         assert c.loop_end_ms - c.position_ms == BG.bars_to_ms(8)
 
 
-def test_h_in_last_16_bars():
+def test_g_on_outro_start_and_h_on_its_last_8_bars():
     p = propose(make_track(EXAMPLE, 225))
-    assert hot(p, "H").position_ms == BG.beat_to_ms(bar(225 - 16))
+    assert hot(p, "G").position_ms == BG.beat_to_ms(bar(193))
+    assert hot(p, "H").position_ms == BG.beat_to_ms(bar(217))
 
 
-def test_h_falls_back_to_outro_start_when_outro_short():
-    t = make_track([(1, "Intro"), (33, "Up"), (65, "Chorus"), (97, "Down"),
-                    (113, "Chorus"), (145, "Outro")], 153)
+# --- techno corrections of 2026-12-22 (bars from the owner's own tracks) -----
+
+def loud(track, levels):
+    """Waveform from [(start_bar, height), ...], one level until the next."""
+    wf = []
+    for i in range(4000):
+        b = BG.ms_to_beat(track.duration_ms * i / 4000)
+        h = [v for start, v in levels if bar(start) <= b]
+        wf.append(WaveformPoint(height=h[-1] if h else 0.0, red=0, green=0, blue=0))
+    track.waveform = wf
+    return track
+
+
+def vocals(track, spans):
+    """Vocal track from [(start_bar, end_bar), ...]."""
+    frame = 1024 / 22050 * 1000
+    n = int(track.duration_ms / frame)
+    in_span = lambda ms: any(BG.beat_to_ms(bar(a)) <= ms < BG.beat_to_ms(bar(b)) for a, b in spans)
+    track.vocal_track = [4 if in_span(i * frame) else 0 for i in range(n)]
+    return track
+
+
+COLD_KISSES = [(1, "Intro"), (3, "Up"), (11, "Up"), (19, "Chorus"), (27, "Chorus"), (35, "Chorus"),
+               (43, "Down"), (59, "Down"), (72, "Up"), (75, "Chorus"), (91, "Outro")]
+BUTTERCUP = [(1, "Intro"), (17, "Chorus"), (33, "Down"), (41, "Up"), (49, "Chorus"), (81, "Down"),
+             (89, "Up"), (97, "Down"), (101, "Up"), (113, "Chorus"), (145, "Chorus"),
+             (161, "Chorus"), (169, "Chorus"), (177, "Outro")]
+AGE_OF_LOVE = [(1, "Intro"), (17, "Chorus"), (65, "Down"), (73, "Up"), (81, "Chorus"), (129, "Down"),
+               (137, "Up"), (167, "Chorus"), (195, "Up"), (199, "Chorus"), (231, "Chorus"),
+               (239, "Chorus"), (247, "Chorus"), (256, "Outro")]
+
+
+def bars_of(p):
+    kinds = dict(zip((1, 2, 3, 5, 6, 7, 8, 9), "ABCDEFGH"))
+    return {kinds[c.kind]: (BG.ms_to_beat(c.position_ms) - 1) // 4 + 1 for c in p.hot_cues}
+
+
+def test_cold_kisses_layout():
+    """D goes back to the start of its split drop, B comes before C, H joins G."""
+    t = loud(make_track(COLD_KISSES, 109), [(1, .1), (3, .5), (11, .75), (19, 1), (43, .85), (75, 1), (105, .6), (107, .3)])
     p = propose(t)
-    assert hot(p, "H").position_ms == hot(p, "G").position_ms
+    assert bars_of(p) == {"A": 1, "B": 3, "C": 11, "D": 19, "E": 43, "F": 75, "G": 91, "H": 91}
+
+
+def test_buttercup_outro_is_not_the_silence_at_the_end():
+    t = loud(make_track(BUTTERCUP, 180), [(1, 1), (33, .2), (41, .9), (49, 1), (81, .2), (89, .8), (97, .3), (105, .9), (113, 1), (176, .6), (177, 0)])
+    p = propose(t)
+    assert bars_of(p) == {"A": 1, "B": 17, "C": 41, "D": 49, "E": 81, "F": 113, "G": 161, "H": 161}
+    # A breakdown is one section: only the warning is left between E and F
+    inside = [c for c in p.memory_cues if BG.beat_to_ms(bar(82)) < c.position_ms < BG.beat_to_ms(bar(113))]
+    assert [c.role for c in inside] == ["warning"]
+    # Where a warning and a breakdown share a bar, blue stays
+    assert mem_at(p, 33).role == "breakdown"
+
+
+def test_age_of_love_early_vocal_does_not_pull_c_before_b():
+    t = vocals(make_track(AGE_OF_LOVE, 262), [(9, 11)])
+    b = bars_of(propose(loud(t, [(1, .2), (17, 1), (65, .9), (74, .2), (81, 1), (129, .2), (136, .5), (167, 1), (262, 0)])))
+    assert b == {"A": 1, "B": 17, "C": 73, "D": 81, "E": 129, "F": 167, "G": 247, "H": 247}
+
+
+def test_c_uses_vocal_between_b_and_drop():
+    t = vocals(make_track([(1, "Intro"), (9, "Up"), (33, "Up"), (49, "Up"), (65, "Chorus"),
+                           (97, "Down"), (113, "Chorus"), (145, "Outro")], 177), [(34, 40)])
+    assert bars_of(propose(t))["C"] == 33
+
+
+def test_b_skips_a_silent_first_section():
+    t = make_track([(1, "Intro"), (5, "Up"), (33, "Up"), (57, "Up"), (73, "Chorus"), (105, "Down"),
+                    (121, "Chorus"), (153, "Outro")], 185)
+    assert bars_of(propose(loud(t, [(1, .02), (33, .6), (73, 1)])))["B"] == 33
+
+
+def test_b_loop_is_shortened_instead_of_running_into_the_drop():
+    t = make_track([(1, "Intro"), (13, "Up"), (17, "Chorus"), (49, "Down"), (65, "Chorus"), (97, "Outro")], 129)
+    p = propose(t, parse_settings({"general": {"loop_bars": 8}}))
+    b, d = hot(p, "B"), hot(p, "D")
+    assert b.loop_end_ms <= d.position_ms + 1
+
+
+def test_warning_wins_over_aqua_within_8_bars():
+    """Drop 2 at 145, warning at 129: an Up at 123 gives way, one at 117 stays."""
+    base = [(1, "Intro"), (33, "Up"), (65, "Chorus")]
+    end = [(145, "Chorus"), (177, "Outro")]
+    near = propose(make_track(base + [(123, "Up")] + end, 209))
+    far = propose(make_track(base + [(117, "Up")] + end, 209))
+    assert mem_at(near, 129).role == "warning" and mem_at(near, 123) is None
+    assert mem_at(far, 117).role == "structure"
+
+
+def test_warning_is_exactly_16_bars_before_with_a_partial_first_bar():
+    """Phrases that start on beats 2, 34... (partial first bar) keep whole-bar distances."""
+    t = make_track(EXAMPLE, 225)
+    for p in t.phrases[1:]:
+        p.beat_start += 1
+        p.position_ms = BG.beat_to_ms(p.beat_start)
+    p = propose(t)
+    warn = next(c for c in p.memory_cues if c.comment == "Drop in 16")
+    assert hot(p, "D").position_ms - warn.position_ms == pytest.approx(BG.bars_to_ms(16))
+
+
+def test_no_fill_marker_right_before_a_drop():
+    t = make_track([(1, "Intro"), (17, "Up"), (33, "Chorus"), (65, "Down"), (133, "Chorus"), (165, "Outro")], 197)
+    p = propose(t)
+    assert mem_at(p, 97) is not None and mem_at(p, 129) is None
+
+
+def test_short_ending_uses_last_step_where_the_loop_fits():
+    t = make_track([(1, "Intro"), (17, "Up"), (33, "Chorus"), (49, "Down"), (65, "Chorus"), (81, "Outro")], 82)
+    b = bars_of(propose(loud(t, [(1, 1), (81, 0)])))
+    assert b["F"] == 65 and b["G"] == b["H"] == 73
+
+
+def test_g_never_before_the_breakdown_when_there_is_no_second_drop():
+    t = make_track([(1, "Intro"), (17, "Up"), (33, "Chorus"), (97, "Down"), (113, "Outro")], 121)
+    p = propose(loud(t, [(1, 1), (97, .6), (113, .6)]))
+    assert hot(p, "F") is None
+    assert hot(p, "G").position_ms > hot(p, "E").position_ms
+
+
+def test_opening_groove_labelled_drop_is_not_the_main_drop():
+    """Rekordbox could split the opening groove past 20%: D still goes to bar 81."""
+    raw = [(1, "Intro"), (17, "Chorus"), (57, "Chorus")] + AGE_OF_LOVE[2:]
+    b = bars_of(propose(loud(make_track(raw, 262), [(1, .2), (17, 1)])))
+    assert b["B"] == 17 and b["D"] == 81
+
+
+def test_no_aqua_between_warning_and_drop():
+    p = propose(make_track(AGE_OF_LOVE, 262))
+    assert mem_at(p, 151).role == "warning" and mem_at(p, 161) is None
+
+
+def with_bass(track, levels):
+    """Waveform from [(start_bar, height, bass 0-7), ...]."""
+    loud(track, [(b, h) for b, h, _ in levels])
+    for i, w in enumerate(track.waveform):
+        b = BG.ms_to_beat(track.duration_ms * i / 4000)
+        w.red = [r for start, _, r in levels if bar(start) <= b][-1]
+    return track
+
+
+WELTSCHMERZ = [(1, "Intro"), (4, "Verse1"), (25, "Verse2"), (33, "Bridge"), (48, "Verse3"),
+               (85, "Verse5"), (113, "Verse6"), (121, "Verse1"), (129, "Verse2"), (137, "Chorus"),
+               (145, "Chorus"), (177, "Chorus"), (192, "Outro")]
+
+
+def test_misread_song_is_named_from_the_sound():
+    t = with_bass(make_track(WELTSCHMERZ, 225), [
+        (1, 1, 7), (113, .05, 0), (121, .16, 0), (129, .3, 0), (137, .6, 1), (145, 1, 7), (224, 0, 0)])
+    p = propose(t)
+    b = bars_of(p)
+    assert (b["C"], b["D"], b["E"], b["G"], b["H"]) == (129, 145, 113, 192, 216)
+    assert "F" not in b
+    assert any("looks wrong" in w for w in p.warnings)
+    # No blue cue on the "Bridge" at full power, one on the real breakdown
+    assert [(BG.ms_to_beat(c.position_ms) - 1) // 4 + 1 for c in p.memory_cues
+            if c.role == "breakdown"] == [113]
+
+
+def test_well_read_song_keeps_its_names_without_warning():
+    t = with_bass(make_track(BUTTERCUP, 180), [(1, 1, 7), (33, .2, 0), (49, 1, 7), (81, .2, 0), (113, 1, 7), (177, 0, 0)])
+    p = propose(t)
+    assert p.warnings == [] and p.phrases == t.phrases
+
+
+def test_calmer_song_gets_a_warning_only():
+    t = with_bass(make_track([(1, "Intro"), (17, "Verse1"), (49, "Chorus"), (81, "Bridge"), (97, "Chorus"), (129, "Outro")], 161),
+                  [(1, 1, 7), (81, .3, 0), (97, 1, 7)])
+    p = propose(t)
+    assert len(p.warnings) == 1 and p.phrases == t.phrases
+
+
+def test_h_on_last_clean_loop_after_g():
+    raw = [(1, "Intro"), (17, "Up"), (33, "Chorus"), (49, "Down"), (65, "Chorus"), (97, "Outro")]
+    b = bars_of(propose(with_bass(make_track(raw, 129), [(1, 1, 7), (49, .3, 0), (65, 1, 7), (120, .6, 7), (121, 1, 0)])))
+    assert (b["G"], b["H"]) == (97, 105)  # 113 has a fill in its last bar, 121 no kick
+
+
+def test_e_on_quiet_section_that_rekordbox_calls_up():
+    raw = [(1, "Intro"), (17, "Up"), (41, "Chorus"), (73, "Up"), (81, "Chorus"), (113, "Outro")]
+    b = bars_of(propose(with_bass(make_track(raw, 145), [(1, 1, 7), (73, .3, 0), (81, 1, 7)])))
+    assert (b["D"], b["E"], b["F"]) == (41, 73, 81)
+
+
+def test_long_last_section_is_cut_in_16_bar_steps():
+    t = make_track([(1, "Intro"), (17, "Up"), (33, "Chorus"), (49, "Down"), (65, "Chorus"),
+                    (97, "Up"), (105, "Chorus"), (177, "Outro")], 178)
+    b = bars_of(propose(loud(t, [(1, 1), (177, 0)])))
+    assert b["G"] == 153
 
 
 def test_f_is_drop_after_breakdown():

@@ -52,7 +52,7 @@ def test_propose_returns_8_hot_cues_and_more_memory_cues(world_gone_wild: Track)
     strategy = CueStrategy()
     proposal = strategy.propose(world_gone_wild)
     assert len(proposal.hot_cues) == 8
-    assert len(proposal.memory_cues) > 8
+    assert len(proposal.memory_cues) >= 8
 
 
 def test_first_beat_at_beat_1(world_gone_wild: Track):
@@ -103,12 +103,13 @@ def test_special_second_chorus(world_gone_wild: Track):
     assert hot_f.position_ms == bg.beat_to_ms(273)
 
 
-def test_outro_at_outro_phrase(world_gone_wild: Track):
+def test_outro_at_last_section_with_room_to_mix(world_gone_wild: Track):
+    """The Outro phrase (beat 433) leaves only 7 bars, so G goes one section earlier."""
     strategy = CueStrategy()
     proposal = strategy.propose(world_gone_wild)
     hot_g = next(c for c in proposal.hot_cues if c.kind == 8)
     bg = world_gone_wild.beat_grid
-    assert hot_g.position_ms == bg.beat_to_ms(433)
+    assert hot_g.position_ms == bg.beat_to_ms(401)
 
 
 def test_loop_in_is_loop(world_gone_wild: Track):

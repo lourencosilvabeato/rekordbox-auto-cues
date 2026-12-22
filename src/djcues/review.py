@@ -122,6 +122,11 @@ def render_review_html(
                 "OVERWRITE</span>"
             )
 
+        for warning in proposal.warnings:
+            warning_badge += (
+                f'<span class="overwrite-badge check-badge">CHECK: {html.escape(warning)}</span>'
+            )
+
         track_cards.append(
             f'<div class="track-card review-card" '
             f'data-track-id="{track.id}" '

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -147,3 +147,5 @@ class CueProposal:
     memory_cues: list[CuePoint]
     confidence: dict[str, float]  # pad letter -> 0.0-1.0
     notes: list[str]  # human-readable explanations
+    warnings: list[str] = field(default_factory=list)  # reasons to check this track by ear
+    phrases: list[Phrase] = field(default_factory=list)  # phrases the cues are based on

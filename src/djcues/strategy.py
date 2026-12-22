@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+from dataclasses import replace
+
 from djcues.constants import build_cue_system
 from djcues.models import BeatGrid, CuePoint, CueProposal, Phrase, Section, Track
 from djcues.settings import Settings, get_settings
@@ -10,8 +13,30 @@ from djcues.settings import Settings, get_settings
 GROOVE_LABELS = ("Up", "Verse1", "Verse2", "Verse3", "Verse4", "Verse5", "Verse6")
 # Phrase labels that mean "low energy".
 LOW_LABELS = ("Down", "Bridge")
-# H (Outro Loop) sits this many bars before the end of the track.
-OUTRO_LOOP_FROM_END_BARS = 16
+# A drop section that starts before this share of the track is an opening groove,
+# not the main drop, even if it runs on past 20%.
+DROP_MIN_START = 0.10
+# B (Groove Loop) sits at least this many bars after the first beat.
+GROOVE_MIN_BARS = 2
+# A section has "real energy" for B from this share of the track's loud level...
+GROOVE_MIN_LEVEL = 0.4
+# ...and is "full energy" for G/H from this one.
+FULL_LEVEL = 0.7
+# G/H (mix out) need at least this many bars of music after them.
+MIX_OUT_MIN_BARS = 14
+# Longer phrases can also hold the mix-out point at every Nth bar.
+MIX_OUT_STEP_BARS = 16
+# H's loop is clean when every bar has this loudness and bass.
+CLEAN_LEVEL = 0.8
+CLEAN_BASS = 0.3
+CLEAN_LAST_BAR_LEVEL = 0.7  # the last bar may miss its final beat
+# Checking rekordbox's phrase names against the sound (loudness, bass).
+WEAK_LEVEL, WEAK_BASS = 0.65, 0.3  # below both: no groove, whatever the name
+STRONG_LEVEL, STRONG_BASS = 0.75, 0.5  # above both: groove or drop
+FULL_POWER_LEVEL, FULL_POWER_BASS = 0.95, 0.8  # above both: can't be a breakdown
+BREAKDOWN_MIN_BARS = 8
+# A warning removes aqua cues closer than this many bars.
+WARNING_CLEARS_BARS = 8
 
 # Memory cue priorities: when two cues fall within merge_within_bars of each
 # other, the higher one is kept.
@@ -38,9 +63,181 @@ def build_sections(phrases: list[Phrase], bg: BeatGrid) -> list[Section]:
     return sections
 
 
-def _bar_beat(beat: int) -> int:
-    """First beat of the bar containing *beat* (bars start at beat 1, 5, 9...)."""
-    return ((beat - 1) // 4) * 4 + 1
+def _merge_breakdowns(sections: list[Section]) -> list[Section]:
+    """Sections for the memory cues: a breakdown lasts until the next drop.
+
+    Rekordbox splits breakdowns into several Down/Up phrases. The Ups and small
+    Downs inside one are part of it. Verse1, Verse2... count as one groove.
+    """
+    out: list[Section] = []
+    for sec in sections:
+        if out:
+            last = out[-1]
+            in_breakdown = last.label in LOW_LABELS and sec.label in LOW_LABELS + GROOVE_LABELS
+            same_groove = last.label in GROOVE_LABELS and sec.label in GROOVE_LABELS
+            if in_breakdown or same_groove:
+                last.beat_end, last.end_ms = sec.beat_end, sec.end_ms
+                continue
+        out.append(replace(sec))
+    return out
+
+
+class _Energy:
+    """Loudness of a track from its waveform, relative to its loud parts.
+
+    Without a waveform every part counts as loud and the music ends with the
+    last phrase.
+    """
+
+    def __init__(self, track: Track) -> None:
+        self.track = track
+        self.peak = 0.0
+        self.bass_peak = 0.0
+        phrases = track.phrases
+        self.end_ms = (
+            phrases[-1].position_ms + phrases[-1].duration_ms if phrases else track.duration_ms
+        )
+        if not track.waveform or track.duration_ms <= 0:
+            return
+        bg = track.beat_grid
+        bar_ms = bg.bars_to_ms(1)
+        starts, pos = [], bg.beat_to_ms(1)
+        while pos + bar_ms <= track.duration_ms:
+            starts.append(pos)
+            pos += bar_ms
+        levels = [self._mean(p, p + bar_ms) for p in starts]
+        if not levels or max(levels) <= 0:
+            return
+        self.peak = sorted(levels)[int(len(levels) * 0.9)] or max(levels)
+        bass = sorted(self._mean(p, p + bar_ms, bass=True) for p in starts)
+        self.bass_peak = bass[int(len(bass) * 0.9)]
+        # First bar line after the music stops (silence and fade tails left out)
+        self.end_ms = max(
+            p + bar_ms for p, lv in zip(starts, levels) if lv > 0.5 * self.peak
+        )
+
+    def _mean(self, start_ms: float, end_ms: float, bass: bool = False) -> float:
+        wf = self.track.waveform or []
+        n, total = len(wf), self.track.duration_ms
+        i0 = max(0, int(n * start_ms / total))
+        i1 = max(i0 + 1, int(n * end_ms / total))
+        part = wf[i0:i1]
+        if not part:
+            return 0.0
+        if bass:
+            return sum(p.height * p.red for p in part) / len(part)
+        return sum(p.height for p in part) / len(part)
+
+    def level(self, start_ms: float, bars: int = 8) -> float:
+        if self.peak <= 0:
+            return 1.0
+        end = start_ms + self.track.beat_grid.bars_to_ms(bars)
+        return self._mean(start_ms, end) / self.peak
+
+    def bass(self, start_ms: float, end_ms: float) -> float:
+        """Bass relative to the bass-heavy parts (1.0 without bass data)."""
+        if self.bass_peak <= 0:
+            return 1.0
+        return self._mean(start_ms, end_ms, bass=True) / self.bass_peak
+
+    def span(self, start_ms: float, end_ms: float) -> tuple[float, float]:
+        """(loudness, bass) between two positions."""
+        lv = self._mean(start_ms, end_ms) / self.peak if self.peak > 0 else 1.0
+        return lv, self.bass(start_ms, end_ms)
+
+    def clean(self, start_ms: float, bars: int) -> bool:
+        """True if a loop here has no fill, gap (over a beat) or fade in its bars."""
+        bar_ms = self.track.beat_grid.bars_to_ms(1)
+        if start_ms + bars * bar_ms > self.end_ms + bar_ms / 2:
+            return False
+        spans = [self.span(start_ms + i * bar_ms, start_ms + (i + 1) * bar_ms) for i in range(bars)]
+        return (
+            all(lv >= CLEAN_LEVEL for lv, _ in spans[:-1])
+            and spans[-1][0] >= CLEAN_LAST_BAR_LEVEL
+            and all(bs >= CLEAN_BASS for _, bs in spans)
+        )
+
+
+def check_phrases(phrases: list[Phrase], loudness: _Energy) -> tuple[list[Phrase], list[str]]:
+    """Check rekordbox's phrase names against the sound.
+
+    Returns the phrases to use and the warnings for the user. Names are only
+    replaced when one is clearly wrong: a drop without loudness and bass, or a
+    breakdown at full power before a later drop. The phrase boundaries are kept,
+    they are usually right even then.
+    """
+    warnings: list[str] = []
+    if loudness.peak <= 0 or loudness.bass_peak <= 0 or not phrases:
+        return phrases, warnings
+    spans = [loudness.span(p.position_ms, p.position_ms + p.duration_ms) for p in phrases]
+    last_drop = max((i for i, p in enumerate(phrases) if p.label == "Chorus"), default=-1)
+    wrong = []
+    for i, (p, (lv, bs)) in enumerate(zip(phrases, spans)):
+        bars = p.beat_length / 4
+        if p.label == "Chorus" and bars >= 4 and lv < WEAK_LEVEL and bs < WEAK_BASS:
+            wrong.append(f"the drop at beat {p.beat_start} has no power")
+        elif (p.label in LOW_LABELS and bars >= BREAKDOWN_MIN_BARS and i < last_drop
+              and lv >= FULL_POWER_LEVEL and bs >= FULL_POWER_BASS):
+            wrong.append(f"the breakdown at beat {p.beat_start} is at full power")
+    if not wrong:
+        if any(p.label.startswith("Verse") or p.label == "Bridge" for p in phrases):
+            warnings.append("rekordbox read this as a calmer song (Verse/Bridge): check the cues by ear")
+        return phrases, warnings
+
+    # Runs of strong and not strong phrases; a short dip is part of the groove
+    strong = [lv >= STRONG_LEVEL and bs >= STRONG_BASS for lv, bs in spans]
+    runs: list[list[int]] = []  # [first, last] phrase index of each run
+    for i, on in enumerate(strong):
+        if runs and strong[runs[-1][0]] == on:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+    for n, (a, b) in enumerate(runs):
+        bars = sum(p.beat_length for p in phrases[a:b + 1]) / 4
+        if not strong[a] and 0 < n < len(runs) - 1 and bars < BREAKDOWN_MIN_BARS:
+            strong[a:b + 1] = [True] * (b - a + 1)
+
+    out: list[Phrase] = []
+    seen_breakdown = seen_strong = False
+    i = 0
+    while i < len(phrases):
+        j = i
+        while j + 1 < len(phrases) and strong[j + 1] == strong[i]:
+            j += 1
+        group = phrases[i:j + 1]
+        if strong[i]:
+            # What plays from the start is the opening groove, not a drop
+            opening = not seen_breakdown and (
+                group[0].position_ms < loudness.track.duration_ms * DROP_MIN_START
+            )
+            label = "Up" if opening else "Chorus"
+            out += [p if p.label in ("Intro", "Outro") else replace(p, label=label) for p in group]
+            seen_strong = True
+        elif not seen_strong or j == len(phrases) - 1:
+            out += group  # quiet opening or ending: keep the names
+        else:
+            seen_breakdown = True
+            levels = [lv for lv, _ in spans[i:j + 1]]
+            low = levels.index(min(levels))
+            rise = next(
+                (k for k in range(low + 1, len(group))
+                 if levels[k] >= 0.2 and levels[k] >= 1.5 * levels[low]), len(group),
+            )
+            out += [replace(p, label="Down") for p in group[:rise]]
+            if rise < len(group):  # the build-up, as one phrase
+                first, last = group[rise], group[-1]
+                out.append(replace(
+                    first, label="Up", beat_end=last.beat_end,
+                    duration_ms=last.position_ms + last.duration_ms - first.position_ms,
+                ))
+        i = j + 1
+
+    reason = "rekordbox's reading looks wrong (" + ", ".join(wrong) + ")"
+    if not any(p.label == "Chorus" for p in out):
+        warnings.append(reason + ": check the cues by ear")
+        return phrases, warnings
+    warnings.append(reason + ". Sections named from the sound instead: check the cues by ear")
+    return out, warnings
 
 
 def _section_role(label: str) -> tuple[str, int, str]:
@@ -175,7 +372,13 @@ class CueStrategy:
         confidence: dict[str, float] = {}
         notes: list[str] = []
 
+        loudness = _Energy(track)
+        phrases, warnings = check_phrases(phrases, loudness)
         sections = build_sections(phrases, bg)
+        bar_ms = bg.bars_to_ms(1)
+        tol = bar_ms * 0.05  # rounding slack when comparing positions
+        # Loop length per loop pad (B gets a shorter one when there is no room)
+        loop_bars = {"B": self.loop_length_bars, "H": self.loop_length_bars}
 
         # Build positions dict keyed by pad letter
         positions: dict[str, float] = {}
@@ -192,13 +395,22 @@ class CueStrategy:
         # at least 25% into the track. Fallback to first Chorus after
         # the first Up→Chorus cycle.
         choruses = [p for p in phrases if p.label == "Chorus"]
-        drop_candidates = [p for p in phrases if p.label in ("Chorus", "Up")]
         min_drop_ms = track.duration_ms * 0.20  # at least 20% into track
         if choruses:
             # Primary: first Chorus at or after 20% mark
             late_choruses = [c for c in choruses if c.position_ms >= min_drop_ms]
             if late_choruses:
-                drop_phrase = late_choruses[0]
+                # Skip an opening groove that rekordbox labels as one long Chorus
+                floor_ms = track.duration_ms * DROP_MIN_START
+                opening = next(
+                    (sec for sec in sections if sec.label == "Chorus" and sec.position_ms < floor_ms
+                     and sec.end_ms > late_choruses[0].position_ms), None,
+                )
+                drop_phrase = next(
+                    (c for c in late_choruses
+                     if opening is None or c.position_ms >= opening.end_ms - tol),
+                    late_choruses[0],
+                )
                 notes.append(f"D (Drop): first Chorus after 20% at beat {drop_phrase.beat_start}")
             else:
                 # All choruses are early — check for an Up after the last early Chorus
@@ -215,139 +427,116 @@ class CueStrategy:
                     # Last resort: last Chorus
                     drop_phrase = choruses[-1]
                     notes.append(f"D (Drop): last Chorus at beat {drop_phrase.beat_start}")
-            positions["D"] = drop_phrase.position_ms
+            # Rekordbox splits long drops: go back to where this one begins.
+            drop_section = next(
+                sec for sec in sections if sec.beat_start <= drop_phrase.beat_start < sec.beat_end
+            )
+            if drop_section.position_ms < track.duration_ms * DROP_MIN_START and late_choruses:
+                # Only that one long section exists: keep the phrase inside it
+                drop_section = next(
+                    sec for sec in build_sections([drop_phrase], bg)
+                )
+            if drop_section.beat_start != drop_phrase.beat_start:
+                notes.append(f"D (Drop): moved back to the start of the drop, beat {drop_section.beat_start}")
+            positions["D"] = drop_section.position_ms
             confidence["D"] = 0.85
         else:
             notes.append("D (Drop): no Chorus found — skipped")
             confidence["D"] = 0.0
 
-        # --- C: Vocal / Buildup ---
-        # Primary: use PVDI vocal detection to find first strong vocal onset
-        # before the Drop, snapped to nearest phrase boundary.
-        # Fallback: phrase-based heuristic (last Up before Drop).
-        vocal_placed = False
-        c_drop_ms = positions.get("D", track.duration_ms)
-        if track.vocal_track:
-            frame_ms = 1024 / 22050 * 1000  # ~46.4ms per PVDI frame
-            vt = track.vocal_track
-            min_frames = int(2000 / frame_ms)  # require at least 2s of vocal
-            i = 0
-            while i < len(vt):
-                if vt[i] >= 3:  # strong vocal confidence
-                    start = i
-                    while i < len(vt) and vt[i] > 0:
-                        i += 1
-                    region_ms = start * frame_ms
-                    if i - start >= min_frames and region_ms < c_drop_ms:
-                        # Snap to nearest phrase boundary
-                        best_phrase = None
-                        best_dist = float("inf")
-                        for p in phrases:
-                            dist = abs(p.position_ms - region_ms)
-                            if dist < best_dist:
-                                best_dist = dist
-                                best_phrase = p
-                        if best_phrase and best_dist < bg.bars_to_ms(4):
-                            positions["C"] = best_phrase.position_ms
-                            confidence["C"] = 0.85
-                            notes.append(
-                                f"C (Vocal/Buildup): vocal at {region_ms / 1000:.1f}s, "
-                                f"snapped to {best_phrase.label} beat {best_phrase.beat_start}"
-                            )
-                        else:
-                            snap_beat = bg.ms_to_beat(region_ms)
-                            bar_beat = ((snap_beat - 1) // 4) * 4 + 1
-                            positions["C"] = bg.beat_to_ms(bar_beat)
-                            confidence["C"] = 0.8
-                            notes.append(
-                                f"C (Vocal/Buildup): vocal at {region_ms / 1000:.1f}s, "
-                                f"snapped to beat {bar_beat}"
-                            )
-                        vocal_placed = True
-                        break
-                else:
-                    i += 1
-
-        if not vocal_placed:
-            if "D" in positions:
-                ups_before = [
-                    p for p in phrases
-                    if p.label in ("Up", "Verse1", "Verse2", "Verse3", "Verse4", "Verse5", "Verse6")
-                    and p.position_ms < c_drop_ms
-                ]
-                if ups_before:
-                    vocal_phrase = ups_before[-1]
-                    positions["C"] = vocal_phrase.position_ms
-                    confidence["C"] = 0.5
-                    notes.append(f"C (Vocal/Buildup): no vocal data, {vocal_phrase.label} at beat {vocal_phrase.beat_start}")
-                else:
-                    before_drop = [p for p in phrases if p.position_ms < c_drop_ms]
-                    if before_drop:
-                        fallback = before_drop[-1]
-                        positions["C"] = fallback.position_ms
-                        confidence["C"] = 0.3
-                        notes.append(f"C (Vocal/Buildup): fallback to {fallback.label} at beat {fallback.beat_start}")
-                    else:
-                        confidence["C"] = 0.0
-                        notes.append("C (Vocal/Buildup): no phrase found before Drop")
-            else:
-                ups = [p for p in phrases if p.label in ("Up", "Verse1", "Verse2")]
-                if ups:
-                    positions["C"] = ups[0].position_ms
-                    confidence["C"] = 0.3
-                    notes.append(f"C (Vocal/Buildup): no Drop, using first Up at beat {ups[0].beat_start}")
-                else:
-                    confidence["C"] = 0.0
-                    notes.append("C (Vocal/Buildup): no suitable phrase found")
-
-        # --- B: Groove Loop (start of the first groove section before the Drop) ---
-        # Placed where the groove is established rather than on the bare first
-        # beat. If that would land on (or within merge_within_bars of) A or C,
-        # or at/after the Drop, fall back to 16 bars after the first beat.
-        near_ms = bg.bars_to_ms(max(1, self.settings.merge_within_bars))
-        b_limit_ms = positions.get("D", track.duration_ms)
-
-        def _b_clear(pos: float) -> bool:
-            if pos >= b_limit_ms or pos >= track.duration_ms:
-                return False
-            if abs(pos - positions["A"]) < near_ms:
-                return False
-            if "C" in positions and abs(pos - positions["C"]) < near_ms:
-                return False
-            return True
-
-        first_groove = next(
-            (sec for sec in sections
-             if sec.label in GROOVE_LABELS and sec.position_ms < b_limit_ms),
-            None,
-        )
-        if first_groove and _b_clear(first_groove.position_ms):
-            positions["B"] = first_groove.position_ms
-            confidence["B"] = 0.7
-            notes.append(f"B (Groove Loop): first {first_groove.label} at beat {first_groove.beat_start}")
-        else:
-            reason = "no groove section before the Drop" if first_groove is None else (
-                f"first {first_groove.label} (beat {first_groove.beat_start}) collides with A/C or the Drop"
+        # --- B: Groove Loop (first section after the intro with real energy) ---
+        # Rekordbox may label it Up, Verse or Chorus. Always before the Drop, and
+        # the loop never runs into it.
+        limit_ms = positions.get("D", loudness.end_ms)
+        min_loop_ms = bg.bars_to_ms(min(4, self.loop_length_bars))
+        groove = [
+            p for p in phrases
+            if (p.label in GROOVE_LABELS or p.label == "Chorus")
+            and p.position_ms >= positions["A"] + GROOVE_MIN_BARS * bar_ms - tol
+            and p.position_ms + min_loop_ms <= limit_ms + tol
+        ]
+        if groove:
+            b_phrase = next(
+                (p for p in groove if loudness.level(p.position_ms) >= GROOVE_MIN_LEVEL),
+                None,
             )
-            fallback_ms = None
-            for bars in (16, 8, 24):
+            confidence["B"] = 0.7 if b_phrase else 0.4
+            if b_phrase is None:
+                b_phrase = max(groove, key=lambda p: loudness.level(p.position_ms))
+            positions["B"] = b_phrase.position_ms
+            notes.append(f"B (Groove Loop): first section with energy, {b_phrase.label} at beat {b_phrase.beat_start}")
+        else:
+            for bars in (16, 8, 4):
                 cand = bg.beat_to_ms(1 + bars * 4)
-                if _b_clear(cand):
-                    fallback_ms = cand
+                if cand + min_loop_ms <= limit_ms + tol:
+                    positions["B"] = cand
+                    confidence["B"] = 0.4
+                    notes.append(f"B (Groove Loop): no section before the Drop; using beat {1 + bars * 4}")
                     break
-            if fallback_ms is None:
-                cand = bg.beat_to_ms(1 + 16 * 4)
-                if cand < track.duration_ms:
-                    fallback_ms = cand
-            if fallback_ms is not None:
-                positions["B"] = fallback_ms
-                confidence["B"] = 0.4
-                notes.append(
-                    f"B (Groove Loop): {reason}; using beat {bg.ms_to_beat(fallback_ms)}"
-                )
             else:
                 confidence["B"] = 0.0
-                notes.append("B (Groove Loop): track too short — skipped")
+                notes.append("B (Groove Loop): no room before the Drop — skipped")
+
+        def fit_b_loop(until_ms: float) -> None:
+            """Halve B's loop until it ends by *until_ms*."""
+            while loop_bars["B"] > 1 and positions["B"] + loop_bars["B"] * bar_ms > until_ms + tol:
+                loop_bars["B"] //= 2
+
+        if "B" in positions:
+            fit_b_loop(limit_ms)
+
+        # --- C: Vocal / Buildup (between B's loop and the Drop) ---
+        # 1) The first clear vocal there, on the nearest phrase start within 4 bars.
+        # 2) The last build-up (Up/Verse) phrase before the Drop.
+        # 3) The breakdown before the Drop, or 8 bars before the Drop.
+        if "B" in positions:
+            c_from_ms = positions["B"] + loop_bars["B"] * bar_ms
+        else:
+            c_from_ms = positions["A"] + 4 * bar_ms
+        between = [p for p in phrases if c_from_ms - tol <= p.position_ms < limit_ms - tol]
+
+        for vocal_ms in self._vocal_starts(track):
+            if not c_from_ms - bar_ms / 2 <= vocal_ms < limit_ms - 2 * bar_ms:
+                continue
+            near = min(between, key=lambda p: abs(p.position_ms - vocal_ms), default=None)
+            if near and abs(near.position_ms - vocal_ms) < 4 * bar_ms:
+                positions["C"] = near.position_ms
+                where = f"{near.label} beat {near.beat_start}"
+            else:
+                # Start of the vocal's bar, counted back from the limit (the Drop)
+                limit_beat = bg.ms_to_beat(limit_ms)
+                beat = limit_beat - 4 * math.ceil((limit_beat - bg.ms_to_beat(vocal_ms)) / 4)
+                positions["C"] = bg.beat_to_ms(beat)
+                where = f"beat {beat}"
+            confidence["C"] = 0.85
+            notes.append(f"C (Vocal/Buildup): vocal at {vocal_ms / 1000:.1f}s, snapped to {where}")
+            break
+
+        if "C" not in positions:
+            ups = [p for p in between if p.label in GROOVE_LABELS]
+            lows = [sec for sec in sections
+                    if sec.label in LOW_LABELS and c_from_ms - tol <= sec.position_ms < limit_ms - tol]
+            if ups:
+                # Without a Drop there is no build-up to aim for: take the first one.
+                pick = ups[-1] if "D" in positions else ups[0]
+                positions["C"] = pick.position_ms
+                confidence["C"] = 0.5 if "D" in positions else 0.3
+                notes.append(f"C (Vocal/Buildup): no vocal there, {pick.label} at beat {pick.beat_start}")
+            elif lows and "D" in positions:
+                positions["C"] = lows[-1].position_ms
+                confidence["C"] = 0.4
+                notes.append(f"C (Vocal/Buildup): breakdown before the Drop, beat {lows[-1].beat_start}")
+            elif "D" in positions and limit_ms - 8 * bar_ms >= (
+                positions.get("B", positions["A"]) + 4 * bar_ms - tol
+            ):
+                positions["C"] = limit_ms - 8 * bar_ms
+                confidence["C"] = 0.3
+                notes.append("C (Vocal/Buildup): no section there, 8 bars before the Drop")
+                if "B" in positions:
+                    fit_b_loop(positions["C"])
+            else:
+                confidence["C"] = 0.0
+                notes.append("C (Vocal/Buildup): no room before the Drop — skipped")
 
         # --- E: Breakdown (first Down/Bridge after Drop) ---
         if "D" in positions:
@@ -359,8 +548,30 @@ class CueStrategy:
                 confidence["E"] = 0.85
                 notes.append(f"E (Breakdown): {breakdown_phrase.label} at beat {breakdown_phrase.beat_start}")
             else:
-                confidence["E"] = 0.0
-                notes.append("E (Breakdown): no Down/Bridge found after Drop")
+                # 1) A section after the Drop that sounds like a breakdown but is named
+                #    differently. 2) The breakdown just before the Drop.
+                quiet = None
+                for i, p in enumerate(phrases):
+                    if (p.position_ms > drop_ms and p.label in GROOVE_LABELS
+                            and p.beat_length >= BREAKDOWN_MIN_BARS * 4 - 1
+                            and any(q.label == "Chorus" for q in phrases[i + 1:])):
+                        lv, bs = loudness.span(p.position_ms, p.position_ms + p.duration_ms)
+                        if lv < WEAK_LEVEL and bs < WEAK_BASS:
+                            quiet = p
+                            break
+                before = [sec for sec in sections
+                          if sec.label in LOW_LABELS and sec.position_ms < drop_ms]
+                if quiet:
+                    positions["E"] = quiet.position_ms
+                    confidence["E"] = 0.7
+                    notes.append(f"E (Breakdown): quiet section after the Drop, beat {quiet.beat_start}")
+                elif before:
+                    positions["E"] = before[-1].position_ms
+                    confidence["E"] = 0.6
+                    notes.append(f"E (Breakdown): none after the Drop, using the one before it, beat {before[-1].beat_start}")
+                else:
+                    confidence["E"] = 0.0
+                    notes.append("E (Breakdown): none found")
         else:
             downs = [p for p in phrases if p.label in ("Down", "Bridge")]
             if downs:
@@ -379,7 +590,9 @@ class CueStrategy:
         #    Drop (per-phrase average waveform height dips below 75% of the
         #    peak, then comes back above 85%).
         f_placed = False
-        f_anchor_pad = "E" if "E" in positions else ("D" if "D" in positions else None)
+        f_anchor_pad = max(
+            (pad for pad in "DE" if pad in positions), key=lambda pad: positions[pad], default=None
+        )
         if f_anchor_pad is not None:
             f_anchor_ms = positions[f_anchor_pad]
             later_drop = next(
@@ -435,43 +648,73 @@ class CueStrategy:
             confidence["F"] = 0.0
             notes.append("F (Drop 2): no second drop found — skipped")
 
-        # --- G: Outro ---
+        # --- G: Outro (mix out), H: the last clean loop after it ---
+        # The last full-energy spot with enough music left for a transition.
+        # Rekordbox's Outro can be only the silence after the music, so it is
+        # just one of the candidates.
+        after_ms = max(positions[pad] for pad in "ADEF" if pad in positions)
+        loop_ms = bg.bars_to_ms(self.loop_length_bars)
+        spots: list[float] = []
+        for p in phrases:
+            spots.append(p.position_ms)
+            if p.label != "Outro":
+                k = MIX_OUT_STEP_BARS
+                while k * 4 < p.beat_length:
+                    spots.append(p.position_ms + k * bar_ms)
+                    k += MIX_OUT_STEP_BARS
+        spots = [
+            ms for ms in spots
+            if ms > after_ms + tol
+            and loudness.end_ms - ms >= MIX_OUT_MIN_BARS * bar_ms - tol
+            and loudness.level(ms) >= FULL_LEVEL
+        ]
         outros = [p for p in phrases if p.label == "Outro"]
-        if outros:
-            positions["G"] = outros[0].position_ms
+        if spots:
+            positions["G"] = max(spots)
             confidence["G"] = 0.9
-            notes.append(f"G (Outro): Outro at beat {outros[0].beat_start}")
-        elif phrases:
-            positions["G"] = phrases[-1].position_ms
-            confidence["G"] = 0.4
-            notes.append(f"G (Outro): no Outro found, using last phrase at beat {phrases[-1].beat_start}")
+            notes.append(
+                f"G (Outro): last full-energy section, beat {bg.ms_to_beat(positions['G'])}"
+            )
         else:
-            confidence["G"] = 0.0
-            notes.append("G (Outro): no phrases at all")
-
-        # --- H: Outro Loop (last 16 bars of the track) ---
-        # The end of the outro is usually stripped back to kick and percussion,
-        # the cleanest part to loop while bringing in the next track.
-        # Falls back to the Outro start when the outro is shorter than that.
-        if "G" in positions:
-            g_beat = bg.ms_to_beat(positions["G"])
-            end_beat = phrases[-1].beat_end if phrases else None
-            h_beat = None
-            if end_beat is not None:
-                h_beat = _bar_beat(end_beat - OUTRO_LOOP_FROM_END_BARS * 4)
-            if h_beat is not None and h_beat > g_beat:
-                positions["H"] = bg.beat_to_ms(h_beat)
-                confidence["H"] = 0.6
+            # Short ending: last 8-bar step after the last drop where the loop fits
+            step = after_ms + 8 * bar_ms
+            while step + loop_ms <= loudness.end_ms + bar_ms / 2:
+                positions["G"] = step
+                step += 8 * bar_ms
+            if "G" in positions:
+                confidence["G"] = 0.6
                 notes.append(
-                    f"H (Outro Loop): {OUTRO_LOOP_FROM_END_BARS} bars before the end, beat {h_beat}"
+                    f"G (Outro): short ending, last 8-bar step with room for the loop, "
+                    f"beat {bg.ms_to_beat(positions['G'])}"
                 )
+            elif phrases:
+                last = outros[0] if outros else phrases[-1]
+                positions["G"] = last.position_ms
+                confidence["G"] = 0.4
+                notes.append(f"G (Outro): {last.label} at beat {last.beat_start}")
             else:
-                positions["H"] = positions["G"]
-                confidence["H"] = 0.5
-                notes.append(
-                    f"H (Outro Loop): outro shorter than {OUTRO_LOOP_FROM_END_BARS} bars; "
-                    f"using Outro start"
-                )
+                confidence["G"] = 0.0
+                notes.append("G (Outro): no phrases at all")
+        if "G" in positions:
+            # The last clean loop from G on: 8 bars, or half that when no 8 are clean
+            positions["H"] = positions["G"]
+            confidence["H"] = 0.4
+            for bars in dict.fromkeys((self.loop_length_bars, max(1, self.loop_length_bars // 2))):
+                clean = []
+                ms = positions["G"]
+                while ms + bars * bar_ms <= loudness.end_ms + bar_ms / 2:
+                    if loudness.clean(ms, bars):
+                        clean.append(ms)
+                    ms += bars * bar_ms
+                if clean:
+                    positions["H"] = clean[-1]
+                    loop_bars["H"] = bars
+                    confidence["H"] = 0.8
+                    break
+            where = "same place as G" if positions["H"] == positions["G"] else (
+                f"last clean {loop_bars['H']} bars, beat {bg.ms_to_beat(positions['H'])}"
+            )
+            notes.append(f"H (Outro Loop): {where}")
         else:
             confidence["H"] = 0.0
             notes.append("H (Outro Loop): no Outro to anchor from")
@@ -484,7 +727,7 @@ class CueStrategy:
             pos_ms = positions[pad]
             loop_end = None
             if slot.is_loop:
-                loop_end = pos_ms + bg.bars_to_ms(self.loop_length_bars)
+                loop_end = pos_ms + bg.bars_to_ms(loop_bars.get(pad, self.loop_length_bars))
             hot_cues.append(CuePoint(
                 kind=slot.kind,
                 position_ms=pos_ms,
@@ -502,7 +745,27 @@ class CueStrategy:
             memory_cues=memory_cues,
             confidence=confidence,
             notes=notes,
+            warnings=warnings,
+            phrases=phrases,
         )
+
+    @staticmethod
+    def _vocal_starts(track: Track) -> list[float]:
+        """Start (ms) of every clear vocal of at least 2 seconds."""
+        vt = track.vocal_track or []
+        frame_ms = 1024 / 22050 * 1000  # ~46.4ms per PVDI frame
+        min_frames = int(2000 / frame_ms)
+        starts, i = [], 0
+        while i < len(vt):
+            if vt[i] < 3:  # wait for strong vocal confidence
+                i += 1
+                continue
+            start = i
+            while i < len(vt) and vt[i] > 0:
+                i += 1
+            if i - start >= min_frames:
+                starts.append(start * frame_ms)
+        return starts
 
     def _memory_cues(
         self, track: Track, positions: dict[str, float], sections: list[Section]
@@ -510,7 +773,8 @@ class CueStrategy:
         """Generate memory cues: mix points, events, warnings, phrase changes, fills.
 
         Every candidate gets a role (which decides its color) and a priority.
-        Candidates within merge_within_bars of a higher-priority cue are dropped,
+        Candidates within merge_within_bars of a higher-priority cue are dropped
+        (aqua cues also within WARNING_CLEARS_BARS of a warning),
         then the list is capped to max_memory_cues (lowest priority dropped first).
         """
         bg = track.beat_grid
@@ -538,16 +802,22 @@ class CueStrategy:
             if pad not in positions:
                 continue
             target_beat = bg.ms_to_beat(positions[pad])
-            warn_beat = _bar_beat(target_beat - warn * 4) if target_beat - warn * 4 >= 1 else None
-            if warn_beat is None:
+            # Counted from the target, not rounded to bars from beat 1: a track can
+            # open with a partial bar.
+            warn_beat = target_beat - warn * 4
+            if warn_beat < 1:
                 continue
             warn_ms = bg.beat_to_ms(warn_beat)
             if warn_ms < first_beat_ms:
                 continue
             cands.append((warn_ms, PRIO_WARNING, "warning", f"{comment} in {warn}", pad, warn))
 
-        # Section starts (phrase changes, with repeated labels joined)
-        for sec in sections:
+        # Section starts (repeated labels joined, a breakdown lasts until the next
+        # drop). Nothing after the mix-out point.
+        mix_out_ms = positions.get("G", track.duration_ms)
+        for sec in _merge_breakdowns(sections):
+            if sec.position_ms >= mix_out_ms:
+                continue
             role, prio, comment = _section_role(sec.label)
             cands.append((sec.position_ms, prio, role, comment, None, 0))
 
@@ -555,20 +825,31 @@ class CueStrategy:
             fill = st.fill_every_bars
             if fill > 0:
                 k = fill
-                while k < sec.bars:
+                while k < sec.bars - 4:  # no marker right before the next section
                     beat = sec.beat_start + k * 4
+                    if bg.beat_to_ms(beat) >= mix_out_ms:
+                        break
                     cands.append((bg.beat_to_ms(beat), PRIO_FILL, "structure",
                                   f"{sec.label} +{k}", None, 0))
                     k += fill
 
         # Merge: keep the highest priority (anchored first on ties)
         merge_ms = bg.bars_to_ms(st.merge_within_bars) if st.merge_within_bars > 0 else 1.0
+        clear_ms = bg.bars_to_ms(WARNING_CLEARS_BARS)
         cands.sort(key=lambda c: (-c[1], c[4] is None, c[0]))
         kept: list[tuple[float, int, str, str, str | None, int]] = []
         for c in cands:
             if c[0] < first_beat_ms - 1 or c[0] >= track.duration_ms > 0:
                 continue
-            if any(abs(c[0] - k[0]) < merge_ms for k in kept):
+            if any(abs(c[0] - k[0]) < merge_ms - 1 for k in kept):
+                continue
+            # Warnings win over aqua cues from further away, and nothing aqua sits
+            # between a warning and its target
+            if c[2] == "structure" and any(
+                k[2] == "warning"
+                and -clear_ms + 1 < c[0] - k[0] < max(clear_ms, bg.bars_to_ms(k[5])) - 1
+                for k in kept
+            ):
                 continue
             kept.append(c)
 
