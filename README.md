@@ -84,7 +84,9 @@ The file is named after your playlist; `review` prints the exact command.
 
 Open rekordbox and check the tracks. Happy? Repeat with a bigger playlist.
 
-## What each pad does
+## Where the cues go
+
+### Hot cues
 
 | Pad | Techno and house | Hip hop, pop, baile funk, kizomba |
 |---|---|---|
@@ -99,9 +101,23 @@ Open rekordbox and check the tracks. Happy? Repeat with a bigger playlist.
 
 A pad stays empty when the song has nothing that fits it. The review page says why.
 
-Memory cues: **green** mix in or out, **orange** warning that a change is coming, **red** drop, **blue** breakdown, **aqua** other changes.
+### Memory cues
 
-The exact rules are in [Cue rules](docs/cue-rules.md).
+Hot cues are for jumping. Memory cues are markers that show you what is coming, and the color tells you what kind of change it is:
+
+| Color | Meaning | Techno and house | Hip hop, pop, baile funk, kizomba |
+|---|---|---|---|
+| **Green** | Mix in or out | Start of the track and start of the outro (pad G) | Same |
+| **Orange** | Change coming | 16 bars before the drop, breakdown, second drop and outro | 4 bars before each big moment and the outro |
+| **Red** | Drop | Every drop | Every big moment (hook or beat drop) |
+| **Blue** | Breakdown | Every breakdown or quiet part | Every break or cut in the beat |
+| **Aqua** | Other changes | Every other new section, plus a marker every 32 bars in long ones | Where a verse or the MC starts |
+
+- **No clutter:** when two cues would sit very close together, only the more important one stays. Nothing is placed after the outro starts.
+- **They follow the hot cues:** if you move the drop (D) in the review page, its red cue and its orange warning move with it.
+- **Older CDJs** load only 10 memory cues from USB. Set `max_memory_cues = 10` in `cue-settings.toml` if you play on those. This limit works for techno and house only.
+
+The exact rules for both kinds are in [Cue rules](docs/cue-rules.md).
 
 ## Make it yours
 

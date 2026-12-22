@@ -95,7 +95,7 @@ closer than 4 bars are merged, keeping the more important one
 orange warning also removes aqua cues less than 8 bars before it, and any
 between it and the change it announces. Nothing is placed
 after the mix-out point.
-`max_memory_cues` caps the count (older CDJs reading USB load only 10).
+`max_memory_cues` caps the count (older CDJs reading USB load only 10). It works for techno and house only.
 
 In the review page, moving or skipping a hot cue also moves or skips the
 memory cues that belong to it (e.g. moving D moves the red Drop cue and its
