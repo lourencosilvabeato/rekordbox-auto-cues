@@ -1,9 +1,0 @@
-Label,Hot Cue,Color,Memory Cue Purpose,Memory Color
-A,First Beat,Green,Mix point (start / outro),Green
-B,Groove Loop,Green,Warning (16 bars before),Orange
-C,Vocal / Buildup,Orange,Drop,Red
-D,Drop,Red,Breakdown,Blue
-E,Breakdown,Blue,Structure (phrase change / fill),Aqua
-F,Drop 2,Red,,
-G,Outro,Green,,
-H,Outro Loop,Green,,

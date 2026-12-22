@@ -1,3 +1,14 @@
+# Credits
+
+This project is based on [djcues](https://github.com/mcroydon/djcues) by Matt Croydon. The [list of changes](docs/development.md#changes-from-the-original) shows what is different here.
+
+It reads the rekordbox library with [pyrekordbox](https://pyrekordbox.readthedocs.io). Matt Croydon built the original with the help of Claude and [Superpowers](https://github.com/obra/superpowers).
+
+## Notice for the original code
+
+The original author asks for this text to stay with every copy of his code, so please keep this file when you share the project.
+
+```text
 BSD 3-Clause License
 
 Copyright (c) 2026, Matt Croydon
@@ -26,3 +37,4 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```

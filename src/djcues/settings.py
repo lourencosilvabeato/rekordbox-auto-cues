@@ -19,7 +19,7 @@ from pathlib import Path
 
 # Rekordbox memory cues store their color as a small number in DjmdCue.Color.
 # These values were verified against a real rekordbox library by the original
-# djcues author (see cue-system.csv). Pink is not listed: its value is unverified.
+# djcues author. Pink is not listed: its value is unverified.
 MEMORY_COLOR_CODES: dict[str, int] = {
     "red": 1,
     "orange": 2,
