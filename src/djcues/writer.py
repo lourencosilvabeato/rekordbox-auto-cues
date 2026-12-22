@@ -117,7 +117,7 @@ def write_cues_for_track(db, content, hot_rows, mem_rows, overwrite=False) -> in
     If overwrite is True, deletes existing cues first.
     Returns the count of cues written.
     """
-    from pyrekordbox.db6 import tables
+    from pyrekordbox.masterdb import models as tables
 
     if overwrite:
         existing = db.get_cue(ContentID=content.ID)

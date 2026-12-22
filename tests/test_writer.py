@@ -202,3 +202,19 @@ def test_apply_refuses_while_rekordbox_is_running(tmp_path, monkeypatch):
 def test_apply_with_nothing_accepted_does_not_touch_the_database(tmp_path, monkeypatch):
     monkeypatch.setattr("djcues.db.get_db", lambda: pytest.fail("opened the database"))
     assert apply_session(_session(tmp_path, "skipped"))["written"] == 0
+
+
+def test_write_cues_for_track_adds_rows_with_installed_pyrekordbox():
+    from types import SimpleNamespace
+
+    from djcues.writer import build_cue_rows, write_cues_for_track
+
+    added = []
+    fake_db = SimpleNamespace(generate_unused_id=lambda table: len(added) + 1, add=added.append)
+    content = SimpleNamespace(ID="42", UUID="track-uuid")
+    hot, mem = build_cue_rows(
+        {"A": {"position_ms": 100.0, "loop_end_ms": None, "status": "accepted"}}, {}
+    )
+
+    assert write_cues_for_track(fake_db, content, hot, mem) == 1
+    assert (added[0].ContentID, added[0].InMsec) == ("42", 100)
