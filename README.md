@@ -80,11 +80,16 @@ warning distance and the other rules live in `cue-settings.toml`.
 | A   | First Beat      | Green  | Beat 1 |
 | B   | Groove Loop     | Green  | 8-bar loop at the first section after the intro with real energy (Up, Verse or Chorus), always before C and D. Shorter loop if 8 bars would run into them |
 | C   | Vocal / Buildup | Orange | First clear vocal between the end of B's loop and the Drop. Without one: the last Up before the Drop, else the breakdown before it, else 8 bars before it |
-| D   | Drop            | Red    | First Chorus after 20% of the track, moved back to where that drop begins if rekordbox split it. A groove that starts in the first 10% is skipped |
-| E   | Breakdown       | Blue   | First Down/Bridge after the Drop. If none: a quiet section after the Drop that rekordbox named differently, else the breakdown just before the Drop |
-| F   | Drop 2          | Red    | First Chorus after the Breakdown (or after the Drop, past the end of the first drop). If none is labeled: first energy recovery after the Drop |
-| G   | Outro           | Green  | Mix-out point: the last full-energy section with at least 14 bars of music left (silence at the end does not count). Short endings: the last 8-bar step after the last drop where H's loop fits |
-| H   | Outro Loop      | Green  | The last clean 8 bars from G on (no fill, fade or gap of more than a beat), to hold the groove during a transition. Same place as G when nothing later is clean; 4 bars when no 8 are |
+| D   | Drop            | Red    | First Chorus after 20% of the track, moved back to where that drop begins if rekordbox split it. A groove that starts in the first 10% is skipped. If no drop follows, but an earlier drop has a breakdown (8+ bars) before this one, D goes to the earlier drop |
+| E   | Breakdown       | Blue   | First Down/Bridge after the Drop. If none: a quiet section after the Drop that rekordbox named differently, else the breakdown just before the Drop, else a loud section after the Drop where the bass drops out |
+| F   | Drop 2          | Red    | First Chorus after the Breakdown (or after the Drop, past the end of the first drop). If none is labeled: an Outro at full power right after a real breakdown, else the first energy recovery after the Drop |
+| G   | Outro           | Green  | Mix-out point: the last full-energy section with at least 14 bars of music left (silence at the end does not count). Short endings: the last 8-bar step after the last drop where H's loop (or half of it) fits |
+| H   | Outro Loop      | Green  | The last clean 8 bars from G on (no fill, fade or gap of more than a beat), to hold the groove during a transition. Same place as G when nothing later is clean; 4 bars when no 8 are. Never runs past the end of the music |
+
+### Empty pads
+
+A pad stays empty when the song has nothing that fits it (no breakdown, no
+second drop). The review page gives the reason under *Placement Notes*.
 
 ### When rekordbox misreads a song
 
@@ -147,7 +152,7 @@ Add a track name instead of `--all` to work on one track. Only `apply` changes a
 | `Playlist not found` | Type the name exactly as in rekordbox, capitals included |
 | `Skipping ... (no phrase data)` | Turn on Phrase in *Preferences → Analysis*, then analyze that track again |
 | A track gets only a few hot cues | rekordbox found no drop or breakdown in it. `propose` says which cue was left out and why |
-| Cues are off the beat | Correct the track's beat grid in rekordbox, then run the review again |
+| Cues are off the beat | djcues needs a fixed-tempo grid. Set the BPM/Grid analysis mode to Normal (not Dynamic), analyze the track again and check its grid, then run the review again |
 | `PermissionError ... masterPlaylists6.xml` | rekordbox is busy saving (for example during analysis). Wait a moment or close it, then try again |
 | `rekordbox is running` | Close rekordbox fully before `apply` |
 | You want the old cues back | Restore the backup from step 1 (*File → Library → Restore Library*). djcues also leaves a `master-backup-<date>.db` next to rekordbox's `master.db` |

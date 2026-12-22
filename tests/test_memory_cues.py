@@ -425,6 +425,43 @@ def test_f_skipped_without_second_drop():
     assert hot(p, "F") is None
 
 
+def test_first_drop_before_the_breakdown_when_no_drop_follows():
+    # The first drop starts just under 20%: without the rule D takes the second one
+    t = make_track([(1, "Intro"), (17, "Up"), (33, "Chorus"), (57, "Down"), (65, "Up"),
+                    (81, "Chorus"), (153, "Outro")], 169)
+    b = bars_of(propose(t))
+    assert (b["D"], b["E"], b["F"]) == (33, 57, 81)
+
+
+def test_earlier_drop_without_a_breakdown_between_is_ignored():
+    t = make_track([(1, "Intro"), (9, "Chorus"), (17, "Up"), (65, "Chorus"),
+                    (97, "Down"), (113, "Outro")], 129)
+    assert bars_of(propose(t))["D"] == 65
+
+
+def _outro_track(breakdown):
+    raw = [(1, "Intro"), (5, "Up"), (17, "Chorus"), (45, "Down"), (61, "Outro")]
+    t = make_track(raw, 77)
+    with_bass(t, [(1, 0.5, 2), (17, 1.0, 7), (45, *breakdown), (61, 1.0, 7)])
+    return t
+
+
+def test_full_power_outro_after_a_breakdown_is_drop_2():
+    b = bars_of(propose(_outro_track((0.3, 1))))
+    assert b["F"] == 61 and b["G"] > 61
+
+
+def test_outro_after_a_full_power_breakdown_is_not_drop_2():
+    assert bars_of(propose(_outro_track((1.0, 7)))).get("F") != 61
+
+
+def test_e_where_only_the_bass_drops_out():
+    t = make_track([(1, "Intro"), (17, "Up"), (49, "Chorus"), (81, "Up"), (97, "Chorus"),
+                    (129, "Outro")], 145)
+    with_bass(t, [(1, 1.0, 7), (81, 0.9, 1), (97, 1.0, 7)])
+    assert bars_of(propose(t))["E"] == 81
+
+
 def test_hot_cue_colors_from_settings():
     s = Settings()
     p = propose(make_track(EXAMPLE, 225), s)

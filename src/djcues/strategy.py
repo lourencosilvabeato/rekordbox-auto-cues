@@ -63,6 +63,20 @@ def build_sections(phrases: list[Phrase], bg: BeatGrid) -> list[Section]:
     return sections
 
 
+def _drop_before_breakdown(sections: list[Section], drop: Section) -> Section | None:
+    """The last drop section before *drop* with a real breakdown between the two."""
+    found = None
+    low_bars = 0.0
+    for sec in sections:
+        if sec.position_ms >= drop.position_ms:
+            break
+        if sec.label == "Chorus":
+            found, low_bars = sec, 0.0
+        elif sec.label in LOW_LABELS:
+            low_bars += sec.bars
+    return found if low_bars >= BREAKDOWN_MIN_BARS else None
+
+
 def _merge_breakdowns(sections: list[Section]) -> list[Section]:
     """Sections for the memory cues: a breakdown lasts until the next drop.
 
@@ -211,7 +225,11 @@ def check_phrases(phrases: list[Phrase], loudness: _Energy) -> tuple[list[Phrase
                 group[0].position_ms < loudness.track.duration_ms * DROP_MIN_START
             )
             label = "Up" if opening else "Chorus"
-            out += [p if p.label in ("Intro", "Outro") else replace(p, label=label) for p in group]
+            floor_ms = loudness.track.duration_ms * DROP_MIN_START
+            for p in group:
+                named_drop = p.label == "Chorus" and p.position_ms >= floor_ms
+                keep = p.label in ("Intro", "Outro") or named_drop
+                out.append(p if keep else replace(p, label=label))
             seen_strong = True
         elif not seen_strong or j == len(phrases) - 1:
             out += group  # quiet opening or ending: keep the names
@@ -436,6 +454,17 @@ class CueStrategy:
                 drop_section = next(
                     sec for sec in build_sections([drop_phrase], bg)
                 )
+            # Nothing left for F: when an earlier drop has its own breakdown before
+            # this one, that is the first drop and this one is the second.
+            if not any(sec.label == "Chorus" and sec.position_ms > drop_section.position_ms
+                       for sec in sections):
+                earlier = _drop_before_breakdown(sections, drop_section)
+                if earlier and earlier.position_ms >= positions["A"] + 4 * bar_ms - tol:
+                    drop_section = drop_phrase = earlier
+                    notes.append(
+                        f"D (Drop): no drop after it, using the one before the breakdown, "
+                        f"beat {earlier.beat_start}"
+                    )
             if drop_section.beat_start != drop_phrase.beat_start:
                 notes.append(f"D (Drop): moved back to the start of the drop, beat {drop_section.beat_start}")
             positions["D"] = drop_section.position_ms
@@ -570,8 +599,21 @@ class CueStrategy:
                     confidence["E"] = 0.6
                     notes.append(f"E (Breakdown): none after the Drop, using the one before it, beat {before[-1].beat_start}")
                 else:
-                    confidence["E"] = 0.0
-                    notes.append("E (Breakdown): none found")
+                    # Loud, but the bass drops out
+                    no_bass = next((
+                        p for i, p in enumerate(phrases)
+                        if p.position_ms > drop_ms and p.label in GROOVE_LABELS
+                        and p.beat_length >= BREAKDOWN_MIN_BARS * 4 - 1
+                        and any(q.label == "Chorus" for q in phrases[i + 1:])
+                        and loudness.bass(p.position_ms, p.position_ms + p.duration_ms) < WEAK_BASS
+                    ), None)
+                    if no_bass:
+                        positions["E"] = no_bass.position_ms
+                        confidence["E"] = 0.6
+                        notes.append(f"E (Breakdown): the bass drops out at beat {no_bass.beat_start}")
+                    else:
+                        confidence["E"] = 0.0
+                        notes.append("E (Breakdown): none found")
         else:
             downs = [p for p in phrases if p.label in ("Down", "Bridge")]
             if downs:
@@ -607,6 +649,22 @@ class CueStrategy:
                     f"F (Drop 2): first Chorus after the {anchor_name}, beat {later_drop.beat_start}"
                 )
                 f_placed = True
+
+        # An "Outro" at full power right after the breakdown is the second drop.
+        if not f_placed and f_anchor_pad == "E" and loudness.bass_peak > 0:
+            outro = next((sec for sec in sections if sec.label == "Outro"
+                          and sec.position_ms > positions["E"]), None)
+            if outro and outro.bars >= BREAKDOWN_MIN_BARS:
+                lv, bs = loudness.span(outro.position_ms, min(outro.end_ms, loudness.end_ms))
+                low_lv, low_bs = loudness.span(positions["E"], outro.position_ms)
+                real_breakdown = low_lv < WEAK_LEVEL or low_bs < WEAK_BASS
+                if real_breakdown and lv >= STRONG_LEVEL and bs >= STRONG_BASS:
+                    positions["F"] = outro.position_ms
+                    confidence["F"] = 0.6
+                    notes.append(
+                        f"F (Drop 2): the Outro after the breakdown is at full power, beat {outro.beat_start}"
+                    )
+                    f_placed = True
 
         if not f_placed and "D" in positions and track.waveform and phrases and track.duration_ms > 0:
             drop_ms = positions["D"]
@@ -677,10 +735,14 @@ class CueStrategy:
             )
         else:
             # Short ending: last 8-bar step after the last drop where the loop fits
-            step = after_ms + 8 * bar_ms
-            while step + loop_ms <= loudness.end_ms + bar_ms / 2:
-                positions["G"] = step
-                step += 8 * bar_ms
+            # (half the loop when the whole one never fits)
+            for fit_ms in (loop_ms, loop_ms / 2):
+                step = after_ms + 8 * bar_ms
+                while step + fit_ms <= loudness.end_ms + bar_ms / 2:
+                    positions["G"] = step
+                    step += 8 * bar_ms
+                if "G" in positions:
+                    break
             if "G" in positions:
                 confidence["G"] = 0.6
                 notes.append(
@@ -711,6 +773,11 @@ class CueStrategy:
                     loop_bars["H"] = bars
                     confidence["H"] = 0.8
                     break
+            # Never loop past the end of the music
+            while loop_bars["H"] > 1 and (
+                positions["H"] + loop_bars["H"] * bar_ms > loudness.end_ms + bar_ms / 2
+            ):
+                loop_bars["H"] //= 2
             where = "same place as G" if positions["H"] == positions["G"] else (
                 f"last clean {loop_bars['H']} bars, beat {bg.ms_to_beat(positions['H'])}"
             )
