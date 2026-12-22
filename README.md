@@ -99,6 +99,19 @@ keeps the section boundaries but names the sections from the sound. The review
 page then shows a **CHECK** label on that track. Tracks that rekordbox read as a
 calmer song (Verse/Bridge) but that sound consistent only get the label.
 
+### House
+
+Add `--style house` to `propose`, `viz`, `review` or `compare` for house playlists. Techno is the default and is not affected. The differences:
+
+| Pad | House rule |
+|---|---|
+| **D** | The first full groove, even in the first 20% of the song, when a breakdown follows it or the same groove runs on into the drop |
+| **E** | The first breakdown that has a drop after it. A part without bass for 8 bars (4 if it is also quiet) is a breakdown, whatever rekordbox calls it. If there is none: the biggest dip in the groove, with a CHECK label |
+| **F** | The drop after that breakdown |
+| **B, C** | When B leaves no room for C, B moves earlier. They always come before D: when the song starts with its drop, B gets a shorter loop (down to 1 bar) in the intro and C sits 1 to 4 bars before D, with a CHECK label |
+
+A pad still stays empty when nothing in the song fits it.
+
 ### Memory cues
 
 | Color  | Purpose    | Where |
@@ -143,6 +156,7 @@ Add a track name instead of `--all` to work on one track. Only `apply` changes a
 | `uv run djcues viz "Playlist" --all --compare` | Same, next to the cues you already have |
 | `uv run djcues compare "Playlist" --all` | Scores its cues against yours, on tracks you cued by hand |
 | `uv run djcues review "Playlist" --all` | Review page: accept, move or skip cues |
+| `uv run djcues review "Playlist" --all --style house` | The same with the [house rules](#house) |
 | `uv run djcues apply file-session.json` | Saves the accepted cues in rekordbox |
 
 ## If something goes wrong
@@ -205,6 +219,7 @@ src/djcues/
     constants.py    # PSSI mood tables, hot cue pad definitions
     db.py           # Rekordbox database reader
     strategy.py     # Hot cue rules + memory cue generation
+    house.py        # House rules (--style house)
     viz.py          # HTML timeline visualizer
     review.py       # Interactive review HTML + session management
     server.py       # Local HTTP server for review sessions

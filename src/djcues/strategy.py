@@ -6,6 +6,9 @@ import math
 from dataclasses import replace
 
 from djcues.constants import build_cue_system
+from djcues.house import (
+    house_breakdown, house_drop, house_loop_and_vocal, house_phrases,
+)
 from djcues.models import BeatGrid, CuePoint, CueProposal, Phrase, Section, Track
 from djcues.settings import Settings, get_settings
 
@@ -363,6 +366,9 @@ def _find_stable_loop(
     return None
 
 
+STYLES = ("techno", "house")
+
+
 class CueStrategy:
     """Proposes cue placements based on phrase analysis and the cue system."""
 
@@ -371,7 +377,11 @@ class CueStrategy:
         memory_offset_bars: int | None = None,
         loop_length_bars: int | None = None,
         settings: Settings | None = None,
+        style: str = "techno",
     ) -> None:
+        if style not in STYLES:
+            raise ValueError(f"unknown style {style!r}, use one of {', '.join(STYLES)}")
+        self.style = style
         self.settings = settings or get_settings()
         self.memory_offset_bars = (
             memory_offset_bars if memory_offset_bars is not None else self.settings.warning_bars
@@ -392,6 +402,10 @@ class CueStrategy:
 
         loudness = _Energy(track)
         phrases, warnings = check_phrases(phrases, loudness)
+        house = self.style == "house"
+        if house:
+            phrases, house_warnings = house_phrases(phrases, loudness)
+            warnings = warnings + house_warnings
         sections = build_sections(phrases, bg)
         bar_ms = bg.bars_to_ms(1)
         tol = bar_ms * 0.05  # rounding slack when comparing positions
@@ -472,6 +486,12 @@ class CueStrategy:
         else:
             notes.append("D (Drop): no Chorus found — skipped")
             confidence["D"] = 0.0
+
+        if house and "D" in positions:
+            drop_ms = house_drop(phrases, sections, positions["D"], loudness)
+            if abs(drop_ms - positions["D"]) > tol:
+                positions["D"] = drop_ms
+                notes.append(f"D (Drop): house, first full groove, beat {bg.ms_to_beat(drop_ms)}")
 
         # --- B: Groove Loop (first section after the intro with real energy) ---
         # Rekordbox may label it Up, Verse or Chorus. Always before the Drop, and
@@ -624,6 +644,21 @@ class CueStrategy:
                 confidence["E"] = 0.0
                 notes.append("E (Breakdown): no Down/Bridge found")
 
+        if house and "D" in positions:
+            low_ms, guess = house_breakdown(phrases, sections, positions["D"], loudness)
+            positions.pop("E", None)
+            if low_ms is None:
+                confidence["E"] = 0.0
+                notes.append("E (Breakdown): house, no breakdown or dip before a later drop")
+            else:
+                positions["E"] = low_ms
+                confidence["E"] = 0.4 if guess else 0.85
+                kind = "biggest dip" if guess else "first breakdown with a drop after it"
+                notes.append(f"E (Breakdown): house, {kind}, beat {bg.ms_to_beat(low_ms)}")
+                if guess:
+                    warnings = warnings + [
+                        "no real breakdown, E and F are at the biggest dip: check them by ear"]
+
         # --- F: Drop 2 (combined: phrase labels first, energy as backup) ---
         # 1) The first drop section (Chorus) after the Breakdown, or after the
         #    Drop if there is no Breakdown. Sections join repeated Chorus
@@ -705,6 +740,22 @@ class CueStrategy:
         if not f_placed:
             confidence["F"] = 0.0
             notes.append("F (Drop 2): no second drop found — skipped")
+
+        if house and "D" in positions and not {"B", "C"} <= positions.keys():
+            found = house_loop_and_vocal(
+                positions["A"], positions["D"], bar_ms, self.loop_length_bars
+            )
+            if found.b_ms is not None and found.c_ms is not None:
+                positions["B"], loop_bars["B"] = found.b_ms, found.b_bars
+                positions["C"] = found.c_ms
+                confidence["B"] = confidence["C"] = 0.4
+                notes.append(
+                    f"B/C: house, made room for both before the Drop, "
+                    f"beats {bg.ms_to_beat(found.b_ms)} and {bg.ms_to_beat(found.c_ms)}"
+                )
+            if found.short:
+                warnings = warnings + [
+                    "very short intro before the drop, B and C are squeezed in: check them by ear"]
 
         # --- G: Outro (mix out), H: the last clean loop after it ---
         # The last full-energy spot with enough music left for a transition.

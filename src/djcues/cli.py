@@ -14,7 +14,7 @@ warnings.filterwarnings("ignore", module="pyrekordbox")
 
 from djcues.constants import CUE_SYSTEM_BY_PAD, KIND_TO_PAD
 from djcues.db import find_playlist, load_playlist_tracks
-from djcues.strategy import CueStrategy
+from djcues.strategy import STYLES, CueStrategy
 
 
 def _format_time(ms: float) -> str:
@@ -153,8 +153,9 @@ def cli():
 @click.argument("track_name", required=False)
 @click.option("--all", "all_tracks", is_flag=True, help="Process all tracks in the playlist.")
 @click.option("--offset", default=None, type=int, help="Bars before drop/breakdown/outro for the warning memory cue (default: cue-settings.toml).")
+@click.option("--style", default="techno", type=click.Choice(STYLES), show_default=True, help="Which cue rules to use.")
 @click.option("--loop-bars", default=None, type=int, help="Loop length in bars (default: cue-settings.toml).")
-def propose(playlist_name, track_name, all_tracks, offset, loop_bars):
+def propose(playlist_name, track_name, all_tracks, style, offset, loop_bars):
     """Propose cue placements for tracks in a playlist."""
     playlist = find_playlist(playlist_name)
     if playlist is None:
@@ -166,7 +167,7 @@ def propose(playlist_name, track_name, all_tracks, offset, loop_bars):
         click.echo(f"Error: no tracks found in playlist '{playlist_name}'.", err=True)
         raise SystemExit(1)
 
-    strategy = CueStrategy(memory_offset_bars=offset, loop_length_bars=loop_bars)
+    strategy = CueStrategy(memory_offset_bars=offset, loop_length_bars=loop_bars, style=style)
 
     if all_tracks:
         for t in tracks:
@@ -190,8 +191,9 @@ def propose(playlist_name, track_name, all_tracks, offset, loop_bars):
 @click.argument("track_name", required=False)
 @click.option("--all", "all_tracks", is_flag=True, help="Compare all tracks in the playlist.")
 @click.option("--offset", default=None, type=int, help="Bars before drop/breakdown/outro for the warning memory cue (default: cue-settings.toml).")
+@click.option("--style", default="techno", type=click.Choice(STYLES), show_default=True, help="Which cue rules to use.")
 @click.option("--loop-bars", default=None, type=int, help="Loop length in bars (default: cue-settings.toml).")
-def compare(playlist_name, track_name, all_tracks, offset, loop_bars):
+def compare(playlist_name, track_name, all_tracks, style, offset, loop_bars):
     """Compare existing cues with proposed placements."""
     playlist = find_playlist(playlist_name)
     if playlist is None:
@@ -203,7 +205,7 @@ def compare(playlist_name, track_name, all_tracks, offset, loop_bars):
         click.echo(f"Error: no tracks found in playlist '{playlist_name}'.", err=True)
         raise SystemExit(1)
 
-    strategy = CueStrategy(memory_offset_bars=offset, loop_length_bars=loop_bars)
+    strategy = CueStrategy(memory_offset_bars=offset, loop_length_bars=loop_bars, style=style)
 
     total_matches = 0
     total_cues = 0
@@ -238,9 +240,10 @@ def compare(playlist_name, track_name, all_tracks, offset, loop_bars):
 @click.option("--all", "all_tracks", is_flag=True, help="Visualize all tracks in playlist")
 @click.option("--compare", "compare_mode", is_flag=True, help="Show existing vs proposed")
 @click.option("--offset", default=None, type=int, help="Bars before drop/breakdown/outro for the warning memory cue (default: cue-settings.toml).")
+@click.option("--style", default="techno", type=click.Choice(STYLES), show_default=True, help="Which cue rules to use.")
 @click.option("--loop-bars", default=None, type=int, help="Loop length in bars (default: cue-settings.toml).")
 @click.option("--output", "-o", default=None, help="Output file path (default: auto-generated)")
-def viz(playlist, track_name, all_tracks, compare_mode, offset, loop_bars, output):
+def viz(playlist, track_name, all_tracks, compare_mode, style, offset, loop_bars, output):
     """Generate an HTML timeline visualization."""
     import pathlib
     import webbrowser
@@ -252,7 +255,7 @@ def viz(playlist, track_name, all_tracks, compare_mode, offset, loop_bars, outpu
         raise SystemExit(1)
 
     tracks = load_playlist_tracks(pl.ID)
-    strategy = CueStrategy(memory_offset_bars=offset, loop_length_bars=loop_bars)
+    strategy = CueStrategy(memory_offset_bars=offset, loop_length_bars=loop_bars, style=style)
 
     if all_tracks:
         pairs = []
@@ -301,9 +304,10 @@ def viz(playlist, track_name, all_tracks, compare_mode, offset, loop_bars, outpu
 @click.argument("track_name", required=False)
 @click.option("--all", "all_tracks", is_flag=True, help="Review all tracks in playlist")
 @click.option("--offset", default=None, type=int, help="Bars before drop/breakdown/outro for the warning memory cue (default: cue-settings.toml).")
+@click.option("--style", default="techno", type=click.Choice(STYLES), show_default=True, help="Which cue rules to use.")
 @click.option("--loop-bars", default=None, type=int, help="Loop length in bars (default: cue-settings.toml).")
 @click.option("--output", "-o", default=None, help="Output directory (default: current dir)")
-def review(playlist, track_name, all_tracks, offset, loop_bars, output):
+def review(playlist, track_name, all_tracks, style, offset, loop_bars, output):
     """Launch interactive review session in browser."""
     import pathlib
     import time
@@ -321,7 +325,7 @@ def review(playlist, track_name, all_tracks, offset, loop_bars, output):
         click.echo(f"No tracks found in playlist '{playlist}'.", err=True)
         raise SystemExit(1)
 
-    strategy = CueStrategy(memory_offset_bars=offset, loop_length_bars=loop_bars)
+    strategy = CueStrategy(memory_offset_bars=offset, loop_length_bars=loop_bars, style=style)
 
     if all_tracks:
         selected = tracks
